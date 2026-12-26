@@ -169,11 +169,9 @@ impl QuickPasteWindow {
 
     fn password_field(&mut self, window: &mut Window, cx: &mut Cx) {
         self.private.password = Some(cx.new(|cx| {
-            let input = InputState::new(window, cx)
-                .masked(true)
-                .placeholder(t::password());
-            input.focus(window, cx);
-            input
+            InputState::new(window, cx)
+                .placeholder(t::password())
+                .password(window, cx)
         }));
     }
 

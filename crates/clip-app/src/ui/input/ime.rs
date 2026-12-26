@@ -1,4 +1,53 @@
 use super::*;
+#[cfg(windows)]
+use clip_platform::PopupWindow;
+
+#[cfg(windows)]
+pub(super) struct PasswordIme {
+    guard: Option<<crate::Popup as PopupWindow>::ImeGuard>,
+    _focus: Subscription,
+    _activation: Subscription,
+}
+
+impl Field {
+    /// Masked privacy-rule samples may use an IME. Vault passphrases never accept preedit.
+    pub fn password(mut self, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        self.doc.masked = true;
+        self.password = true;
+        #[cfg(windows)]
+        {
+            self.ime = Some(Box::new(PasswordIme {
+                guard: None,
+                _focus: cx.on_focus(&self.focus, window, |this, w, _| this.sync_ime(w)),
+                _activation: cx.observe_window_activation(window, |this, w, _| this.sync_ime(w)),
+            }));
+        }
+        self.focus(window, cx);
+        #[cfg(windows)]
+        self.sync_ime(window);
+        self
+    }
+
+    #[cfg(windows)]
+    fn sync_ime(&mut self, w: &mut Window) {
+        if let Some(ime) = &mut self.ime {
+            if !self.focus.is_focused(w) || !w.is_window_active() {
+                ime.guard = None;
+            } else if ime.guard.is_none() {
+                ime.guard = crate::native_popup(w)
+                    .ok()
+                    .and_then(|popup| popup.suspend_ime());
+            }
+        }
+    }
+
+    pub(super) fn resume_ime(&mut self) {
+        #[cfg(windows)]
+        if let Some(ime) = &mut self.ime {
+            ime.guard = None;
+        }
+    }
+}
 
 impl EntityInputHandler for Field {
     fn text_for_range(
@@ -38,7 +87,7 @@ impl EntityInputHandler for Field {
         Some(self.text().encode_utf16().count())
     }
     fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
-        !self.options.disabled
+        !self.password && !self.options.disabled
     }
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         self.doc.marked.clone().map(|r| units(self.text(), r))
@@ -69,6 +118,9 @@ impl EntityInputHandler for Field {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.password {
+            return;
+        }
         let range = r.map(|r| bytes(self.text(), r));
         self.replace(range, text, true, selected, w, cx);
     }

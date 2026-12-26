@@ -9,8 +9,8 @@ use clip_core::{
 use clip_platform::{DesktopTest as _, PopupWindow as _};
 use clip_store::Store;
 use gpui_kit::{
-    AnyWindowHandle, AppContext, AsyncApp, Entity, Focusable, Keystroke, MouseMoveEvent,
-    PlatformInput, Result, ScrollDelta, ScrollEvent, Task, point, px,
+    AnyWindowHandle, AppContext, AsyncApp, Entity, EntityInputHandler as _, Focusable, Keystroke,
+    MouseMoveEvent, PlatformInput, Result, ScrollDelta, ScrollEvent, Task, point, px,
 };
 use std::{io, sync::mpsc};
 
@@ -872,7 +872,12 @@ async fn exercise(
         view.update(cx, |v, cx| {
             assert!(!v.should_hide_on_blur(false));
             let password = v.private.password.clone().unwrap();
-            password.update(cx, |field, cx| field.set_value("sample", window, cx));
+            password.update(cx, |field, cx| {
+                assert!(!field.accepts_text_input(window, cx));
+                field.replace_and_mark_text_in_range(None, "候选", None, window, cx);
+                assert!(field.text().is_empty() && !field.is_composing());
+                field.replace_text_in_range(None, "sample", window, cx);
+            });
             for (language, hint) in [
                 (Language::ZhCn, "主口令"),
                 (Language::En, "Master password"),
@@ -906,6 +911,14 @@ async fn exercise(
         assert!(view.read(cx).private.password.is_none());
     })?;
     press("ctrl-l", cx)?;
+    handle.update(cx, |_, window, cx| {
+        let password = view.read(cx).private.password.clone().unwrap();
+        password.update(cx, |field, cx| {
+            assert!(!field.accepts_text_input(window, cx));
+            field.replace_and_mark_text_in_range(None, "候选", None, window, cx);
+            assert!(field.text().is_empty() && !field.is_composing());
+        });
+    })?;
     press("escape", cx)?;
     for _ in 0..2 {
         assert!(matches!(
@@ -917,6 +930,10 @@ async fn exercise(
         let v = view.read(cx);
         assert!(!v.private.open);
         assert!(v.input.read(cx).focus_handle(cx).is_focused(window));
+        let search = v.input.clone();
+        search.update(cx, |field, cx| {
+            assert!(field.accepts_text_input(window, cx))
+        });
     })?;
     preferences_test::exercise(handle, &view, &events, popup, press, check_grip, cx)?;
     view.update(cx, |v, cx| {

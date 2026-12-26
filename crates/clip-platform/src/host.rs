@@ -160,6 +160,10 @@ pub trait Foreground: Clone + Send + 'static {
 
 pub trait PopupWindow: Copy + Send + 'static {
     type Target: Foreground;
+    #[cfg(windows)]
+    type ImeGuard;
+    #[cfg(windows)]
+    fn suspend_ime(&self) -> Option<Self::ImeGuard>;
     fn from_handle(handle: RawWindowHandle) -> Result<Self>;
     fn set_frame_theme(&self, dark: bool);
     fn prepare(&self, size: (u32, u32)) -> Result<()>;

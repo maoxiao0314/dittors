@@ -19,11 +19,14 @@ use windows::{
             SystemServices::{
                 HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION,
             },
-            Threading::GetCurrentProcess,
+            Threading::{GetCurrentProcess, GetCurrentThreadId},
         },
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
-            Input::KeyboardAndMouse::{GetCapture, ReleaseCapture},
+            Input::{
+                Ime::{CPS_CANCEL, HIMC, ImmAssociateContext, ImmNotifyIME, NI_COMPOSITIONSTR},
+                KeyboardAndMouse::{GetCapture, GetFocus, ReleaseCapture},
+            },
             WindowsAndMessaging::{
                 GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
                 HWND_TOPMOST, IsWindowVisible, LWA_ALPHA, MB_ICONERROR, MB_OK, MessageBoxW,
@@ -152,8 +155,39 @@ impl clip_platform::DesktopTest for crate::Windows {
     }
 }
 
+/// Borrow the association, never destroy an IMC owned by the system or another control.
+pub struct ImeGuard(Popup, HIMC);
+
+impl Drop for ImeGuard {
+    fn drop(&mut self) {
+        if let Ok(hwnd) = self.0.hwnd() {
+            // SAFETY: this non-Send guard stays on the window thread and restores the exact
+            // association returned by ImmAssociateContext, including a previously null one.
+            unsafe {
+                ImmAssociateContext(hwnd, self.1);
+            }
+        }
+    }
+}
+
 impl clip_platform::PopupWindow for Popup {
     type Target = Target;
+    type ImeGuard = ImeGuard;
+    fn suspend_ime(&self) -> Option<ImeGuard> {
+        let hwnd = self.hwnd().ok()?;
+        // SAFETY: the HWND is ours. Detach only on its owning thread and cancel only
+        // our own preedit, since the default input context is shared by a thread.
+        unsafe {
+            if GetCurrentThreadId() != self.thread {
+                return None;
+            }
+            let previous = ImmAssociateContext(hwnd, HIMC::default());
+            if !previous.0.is_null() && GetFocus() == hwnd {
+                let _ = ImmNotifyIME(previous, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+            }
+            Some(ImeGuard(*self, previous))
+        }
+    }
     fn from_handle(handle: raw_window_handle::RawWindowHandle) -> Result<Self> {
         let raw_window_handle::RawWindowHandle::Win32(window) = handle else {
             return Err(Error::Invalid(i18n::no_handle()));
@@ -491,6 +525,49 @@ mod tests {
             });
             assert_eq!(calls, [33, 20]);
         }
+    }
+
+    #[test]
+    fn password_input_detaches_and_restores_the_same_ime_context() -> Result<()> {
+        use clip_platform::PopupWindow as _;
+        use windows::Win32::UI::{
+            Input::Ime::{ImmCreateContext, ImmDestroyContext},
+            WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP},
+        };
+        // SAFETY: the hidden STATIC control and optional private context belong to
+        // this test thread. Restore the original association before destroying either.
+        let (original, during, restored) = unsafe {
+            let hwnd = CreateWindowExW(
+                Default::default(),
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                None,
+                None,
+            )
+            .map_err(crate::native)?;
+            let popup = Popup::new(hwnd.0 as isize)?;
+            let custom = ImmCreateContext();
+            let previous = ImmAssociateContext(hwnd, custom);
+            let guard = popup.suspend_ime().unwrap();
+            let detached = ImmAssociateContext(hwnd, HIMC::default());
+            drop(guard);
+            let after = ImmAssociateContext(hwnd, previous);
+            if !custom.0.is_null() {
+                let _ = ImmDestroyContext(custom);
+            }
+            DestroyWindow(hwnd).map_err(crate::native)?;
+            (custom, detached, after)
+        };
+        assert!(during.0.is_null());
+        assert_eq!(restored, original);
+        Ok(())
     }
 
     #[test]

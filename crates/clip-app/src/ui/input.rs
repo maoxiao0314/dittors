@@ -393,6 +393,9 @@ pub struct Field {
     placeholder: SharedString,
     view: Viewport,
     options: Options,
+    password: bool,
+    #[cfg(windows)]
+    ime: Option<Box<ime::PasswordIme>>,
     _blur: Subscription,
 }
 
@@ -408,6 +411,7 @@ impl Field {
         let focus = cx.focus_handle();
         let blur = cx.on_blur(&focus, window, |this, w, cx| {
             this.view.dragging = false;
+            this.resume_ime();
             if this.doc.marked.take().is_some() {
                 w.notify_text_input_changed(&this.focus);
             }
@@ -424,6 +428,9 @@ impl Field {
             placeholder: SharedString::default(),
             view: Viewport::default(),
             options: Options::default(),
+            password: false,
+            #[cfg(windows)]
+            ime: None,
             _blur: blur,
         }
     }
@@ -479,11 +486,13 @@ impl Field {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Zeroizing<String> {
+        self.resume_ime();
         let secret = self.doc.take_secret();
         self.changed(false, w, cx);
         secret
     }
     pub(crate) fn clear_secret(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.resume_ime();
         self.doc.text.zeroize();
         self.set_value(String::new(), w, cx);
     }
@@ -559,6 +568,20 @@ impl Field {
             (false, true) => next(text, here),
             (false, false) => prev(text, here),
         };
+        // Handle printable password keys before AppKit's fallback input context.
+        if cfg!(target_os = "macos")
+            && self.password
+            && !m.platform
+            && !m.control
+            && let Some(text) = &k.key_char
+            && !text.is_empty()
+            && !text.contains(char::is_control)
+        {
+            self.replace(None, text, false, None, w, cx);
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         match key {
             "a" if primary && !m.alt && !m.shift => self.select_all(w, cx),
             "c" | "x" | "insert" if primary && !m.alt && !m.shift => {
