@@ -2,7 +2,7 @@
 
 ## Source of truth
 
-Windows 10/11 · Linux on X11 and Wayland · macOS 13+. Use the [keyboard guide](README.md#find-and-paste), [architecture](docs/ARCHITECTURE.md), [app icon](assets/dittors.svg), [Windows checks](docs/WINDOWS_PITFALLS.md) and [captured screens](assets/screenshots/) when changing the popup.
+Windows 10 22H2 and 11 (x64 and ARM64) · Linux x86_64 (X11 and Wayland) · macOS 13+ (Apple Silicon and Intel). Use the [keyboard guide](README.md#find-and-paste), [architecture](docs/ARCHITECTURE.md), [app icon](assets/dittors.svg), [Windows checks](docs/WINDOWS_PITFALLS.md) and [captured screens](assets/screenshots/) when changing the popup.
 
 ## Brand
 
@@ -40,7 +40,7 @@ Use neutral porcelain and charcoal surfaces, a blue accent, one-pixel separators
 
 ## Components
 
-[Theme tokens](crates/clip-app/src/design.rs) own type, surfaces and contrast. The [popup](crates/clip-app/src/quick_paste.rs) owns selection. Use a clear search affordance, quiet toolbar icons, concise section headings, a restrained selection stripe and compact shortcut caps. Settings use segmented choices and labeled switches.
+[Theme tokens](crates/clip-app/src/design.rs) own type, surfaces and contrast. The [popup](crates/clip-app/src/quick_paste.rs) owns selection. Use a clear search affordance, quiet toolbar icons, concise section headings, a restrained selection stripe and compact shortcut caps. Settings use segmented choices and labeled switches. Keep General, Shortcuts, Paste, Privacy, Data and About in that order. Place rule testing in Privacy, import and backups in Data, and diagnostics and updates in About.
 
 History rows are 52 px or 40 px tall. Reserve a 32 px or 28 px square for the icon, thumbnail or swatch before any image is ready. Indicate transparency on a subtle checkerboard. Use a quiet blue background behind matched text. Keep the selection stripe visible when the pointer moves. Replace the number hint with row actions on hover. A delete confirmation always names one target. Color values can be copied as HEX, RGB or HSL with alpha preserved.
 
@@ -54,7 +54,7 @@ Aim for 4.5 to 1 text contrast and 3 to 1 for focus cues. Keep keyboard navigati
 
 On Windows 11, paint the base surface to the edge and let DWM clip the 8 px corners and draw the outside line. An extra GPUI stroke or inset would leave a second contour. Keep Windows 10 square. Use native resizing on macOS and the Linux window manager or compositor. Keep the edge clear of scrollbars, buttons and field hit areas. Check all four edges and four corners on every full-window page.
 
-The [corner comparison](assets/screenshots/corners-150.png) shows the same four corners at 150% display scale, magnified 8× with nearest-neighbor sampling. The top row shows v0.10.0. The bottom row shows the current development build. Each theme appears against light and dark backdrops.
+Use the [150% corner crops](assets/screenshots/corners-150.png) to compare the earlier frame (top) with the v0.11.0 frame (bottom). Check all four corners in both themes against light and dark backdrops. Magnify without interpolation to spot a second contour, a colored fringe or a square patch outside the rounded edge.
 
 ## Responsive behavior
 
@@ -70,11 +70,12 @@ Use short action verbs, sentence case and paired English and Simplified Chinese 
 
 ## Implementation constraints
 
-Use GPUI Kit with a virtualized list and the selected native backend. Background workers own storage, image processing and OCR. Finish animations in a bounded interval and leave idle windows asleep. Verify the [synthetic profile](docs/TESTING.md#bilingual-screenshots) in both themes and languages.
+DittoRs owns the [input controls](crates/clip-app/src/ui/input.rs), icons and theme tokens. Use GPUI through GPUI Kit for rendering, the virtualized list and event dispatch. Background workers own storage, image processing and OCR. Finish animations in a bounded interval and leave idle windows asleep. Verify the [synthetic profile](docs/TESTING.md#bilingual-screenshots) in both themes and languages.
 
 ## Render and resource ownership
 
 - [Six GPUI entities](crates/clip-app/src/quick_paste/regions.rs) read one popup model through weak handles. Cache search, scope, history, inspector and footer independently. The secondary entity renders the current settings, editor or vault without caching private forms. A hover invalidates the list, a preview reply invalidates the inspector and a wheel glide leaves footer shaping alone.
+- The default process keeps the popup ready. In [background mode](crates/clip-app/src/daemon_mode/service.rs) the owner can restart the renderer. Keep the worker alive for a pending paste, pinned image or unfinished edit. Recheck the foreground target before automatic paste. Keep focus and selection predictable after an idle restart.
 - [Search](crates/clip-app/src/quick_paste/search.rs) invalidates old reads immediately. Wait 30 ms on a first edit and 45 ms for edits less than 100 ms apart. Clearing, explicit filters and keyboard navigation flush the wait. Keep the last page drawn until the next first page arrives. Bind background-refresh actions to visible IDs. A new query resolves pending navigation against its own results.
 - Keep at most five 96-row pages, including the first and selected pages. Index selection order by ID. Build UTF-8 match spans alongside page reads on the worker. The list paints only visible summaries and never loads a blob.
 - [Thumbnails](crates/clip-app/src/media/thumbnails.rs) share a 24 MiB decoded-pixel LRU, capped at 512 entries. Key by image ID and edge (64 px for rows, 720 px for previews). Recheck content hashes on preview reads. Allow three row requests at a time and prioritize interactive work between decodes.

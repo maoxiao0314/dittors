@@ -2,6 +2,13 @@
 
 Start with the [automated checks](../CONTRIBUTING.md#before-submitting). Normal workspace tests use generated data. Use a separate profile on an unlocked desktop for interactive checks. Close other instances that might hold the same shortcut.
 
+For changes to public documentation, run the repository link and package checks from the project root. To check an extracted release, add `--tag v0.11.0 --package DIR` to the first command. Point each `--package` at the directory containing both READMEs.
+
+```sh
+python3 scripts/check_docs.py
+python3 -m unittest discover -s scripts
+```
+
 ## Isolated Linux desktop tests
 
 Build on Linux with the workspace Rust toolchain, a C/C++ toolchain, pkg-config,
@@ -33,7 +40,7 @@ bindings or system services are installed.
 
 ## Optional desktop process and search checks
 
-On a disposable Windows desktop or a Linux host with Xvfb, test the owner and UI worker lifecycle. The probe uses a temporary profile, disables capture and starts only its own test processes. It wakes, hides and unloads the renderer, starts another worker and checks that shutdown leaves no orphan. Never run it against your normal data directory.
+On a disposable Windows desktop or a Linux host with Xvfb, test the owner and UI worker lifecycle. The probe uses a temporary profile, disables capture and starts only its own test processes. It wakes, hides and unloads the renderer, checks recovery after a worker exits and verifies that shutdown leaves no orphan. Never run it against your normal data directory.
 
 ```sh
 # Linux
@@ -53,6 +60,23 @@ python scripts/check-footprint.py windows target/release
 ```
 
 Run the [release comparisons](benchmarks/v0.11.0.md#reproduce) to check result parity, import timings and restoration from the previous release. Keep the executable used to create an archive alongside that archive when investigating compatibility.
+
+For local search checks on Linux, build the release binaries above. Use a fresh synthetic database and close the writer before opening any probes.
+
+```sh
+(
+    set -e
+    history=$(mktemp -d)
+    target/release/dittors-cli --data-dir "$history" bench --count 100000
+    export DITTORS_SEARCH_BENCH_DB="$history/history.db"
+    cargo test --locked --release -p clip-store --test search_scale -- --ignored --nocapture
+    cargo test --locked --release -p clip-app --bin dittors staged_delivery_latency -- --ignored --nocapture
+    DITTORS_RELEASE_CLI="$PWD/target/release/dittors-cli" cargo test --locked -p clip-cli --test cold_short -- --ignored --nocapture
+    printf 'Synthetic profile: %s\n' "$history"
+)
+```
+
+`search_scale` checks counts and deep pages against an independent SQL query on a private copy. `staged_delivery_latency` measures delivery to the receiver, before drawing or presentation. `cold_short` starts separate CLI processes. Keep these numbers separate from the [desktop comparison](BENCHMARKS.md).
 
 ## Linux packages
 
@@ -99,11 +123,11 @@ For a keyboard check, copy the app to Applications on a test account. Launch it 
 
 The Scoop job on Windows installs the bucket's published ZIP over an existing persistent configuration. It checks that the CLI shim can read history stored under `persist\dittors\data` without a profile override.
 
-On a disposable Windows runner, [CI](../.github/workflows/ci.yml) verifies the published v0.2.0 MSI against its pinned SHA-256, installs it and seeds a test profile. The [upgrade test](../scripts/Test-MsiUpgrade.ps1) installs the current binaries, checks for a single replacement entry in Installed Apps and verifies the original files and default history. It then uninstalls the app and checks that the profile remains.
+On a disposable Windows runner, [CI](../.github/workflows/ci.yml) verifies the original v0.2.0 compatibility fixture against its pinned SHA-256, installs it and seeds a test profile. The [upgrade test](../scripts/Test-MsiUpgrade.ps1) installs the current binaries, checks for a single replacement entry in Installed Apps and verifies the original files and default history. It then uninstalls the app and checks that the profile remains.
 
 The test MSI uses the workspace version. Packaging checks that version against the app's Windows file version and writes the test package to the runner's temporary directory.
 
-For the interactive wizard, use PowerShell 7 on a Windows host with the Windows Sandbox CLI. Download the two installers and run the [isolated test](../scripts/Test-MsiSandbox.ps1) with a fresh report path.
+For the interactive wizard, use PowerShell 7 on a Windows host with the Windows Sandbox CLI. Use the previous release as the upgrade source and the current build as the candidate and run the [isolated test](../scripts/Test-MsiSandbox.ps1) with a fresh report path.
 
 ```powershell
 pwsh -NoProfile -File scripts/Test-MsiSandbox.ps1 -Previous .\DittoRs-0.10.0-windows-x64.msi -Candidate .\target\dist\DittoRs-0.11.0-windows-x64.msi -Report .\target\msi-report
@@ -145,19 +169,19 @@ Both recording commands need FFmpeg on PATH. If Windows prevents activation, cli
 
 ## Start with synthetic history
 
-From the folder containing the two Windows binaries, run these commands in PowerShell.
+From the folder containing the two Windows binaries, run these commands in PowerShell. For CLI-only tests, omit the last command.
 
 ```powershell
 $sample = Join-Path $env:TEMP ("DittoRs-" + [guid]::NewGuid())
 $profileDir = Join-Path $sample 'history'
 $cli = (Resolve-Path .\dittors-cli.exe).Path
 & $cli --data-dir $profileDir bench --count 10000
-& $cli --data-dir $profileDir search '中文' --count-only
+& $cli --data-dir $profileDir search '中文' --limit 10000 --count-only
 & $cli --data-dir $profileDir doctor
 .\dittors.exe --data-dir $profileDir
 ```
 
-The benchmark appends data. Expect FTS5 for `剪贴板` and LIKE for `中文`. Run `doctor` before launching the app so its registration probes do not conflict with the running instance. Check the WAL, references, blob integrity and installed OCR languages.
+The benchmark appends data. A fresh run produces 2,500 matches for `中文`. Expect FTS5 for `剪贴板`. The short query reports LIKE even when the [short-term index](ARCHITECTURE.md#storage-and-search) serves it. Run `doctor` before launching the app so its registration probes do not conflict with the running instance. Check the WAL, references, blob integrity and installed OCR languages. Redact paths from CLI output before sharing it.
 
 ## Test a Ditto import
 
@@ -192,13 +216,17 @@ Record the source hash with `Get-FileHash .\Ditto.db`. Use Ctrl+O to import it. 
 
 ## Measure a migration
 
-Use an offline snapshot on a trusted disk. Record its size and modification time before and after the run. Choose an empty local destination with enough space for the imported history. Treat that directory as sensitive and keep it out of version control.
+Use the synthetic snapshot above or another trusted offline test snapshot. Run from the folder containing the CLI and the sample `Ditto.db`. Record its size and modification time before and after the run. Choose an empty local destination with enough space for the imported history. Treat that directory as sensitive and keep it out of version control.
 
 ```powershell
+$sample = Join-Path $env:TEMP ("DittoRs-" + [guid]::NewGuid())
+$cli = (Resolve-Path .\dittors-cli.exe).Path
 $snapshot = (Get-Item .\Ditto.db).FullName
+$before = (Get-FileHash -LiteralPath $snapshot).Hash
 $dest = Join-Path $sample 'migration'
 Get-Item $snapshot | Select-Object Length, LastWriteTimeUtc
 & $cli import-ditto $snapshot --out $dest
+if ($LASTEXITCODE) { throw "Import failed" }
 & $cli --data-dir $dest doctor
 foreach ($term in '剪贴板', '中文', 'type:img') {
     $times = 1..33 | ForEach-Object {
@@ -210,23 +238,26 @@ foreach ($term in '剪贴板', '中文', 'type:img') {
     [pscustomobject]@{ Query = $term; MedianMs = $sorted[15]; P95Ms = $sorted[29] }
 }
 & $cli import-ditto $snapshot --out $dest
+if ($LASTEXITCODE) { throw "Import failed" }
 Get-Item $snapshot | Select-Object Length, LastWriteTimeUtc
+if ((Get-FileHash -LiteralPath $snapshot).Hash -ne $before) { throw "Source changed" }
 ```
 
-The timing loop retains only the header of an ordered search. The v0.1.0 CLI also fetched an ordered page with `--count-only` and suppressed the previews. Newer builds use a separate count query that skips sorting and preview decoding. Use the tagged CLI for reproducing the original release measurements.
+The loop drops two warm-ups and reports the median and nearest-rank p95 of 31 ordered searches. The CLI starts timing after opening the store. It includes parsing and fetching up to 20 results, excluding process launch and preview output. `--count-only` skips sorting and preview decoding but still honors `--offset` and `--limit` (default 20).
 
-Save the first run's aggregate counts and timings. The repeat should only report existing clips for an unchanged, fully imported source. Compute total savings as `1 - stored_bytes / raw_bytes` from the first import. The `stats` command reports unique bytes, so its denominator differs. Measure the import process separately from the hidden desktop app. Keep private clips, paths and database files out of reports.
+Save the first run's aggregate counts and timings. For a complete, unchanged input, the second run should report existing clips. Import savings use `1 - stored_bytes / raw_bytes` when the denominator is positive. The profile-wide `stats` counts each external object once and includes each inline clip's original and stored text sizes. Neither number measures directory size. For disk usage count the database, journals, indexes and payload files after closing the profile. Keep private clips, paths and database files out of reports.
 
 ## Desktop checks
 
 | Area | Exercise and expected outcome |
 | --- | --- |
-| First launch | In a separate portable folder, put the synthetic database beside the executable. Start with an empty profile. Check the hidden startup, then open history and confirm the detected path. Import and verify the two batch counts, byte totals and unchanged source hash. |
+| First launch | In a disposable Windows account with no installed Ditto profile, put the synthetic database beside the portable executable. Start with an empty profile. Check the hidden startup, then open history and confirm the detected path. Import and verify the two batch counts, byte totals and unchanged source hash. |
 | Search and display | Try `合成 type:text group:Child pin:false`. Remove one chip at a time. Check the empty result and clear action with an unknown keyword. Repeat in both themes at 125% and 200% scaling. |
-| Filters | Try `note:待复核 alias:bench` in synthetic history. Toggle **Only pinned** with Ctrl+Shift+P and verify the other terms survive. Protect one clip with Ctrl+D and search `keep:true`. Check that Alt+Q still searches for an exact alias. |
+| Filters | Try `note:待复核 alias:bench` in synthetic history. Toggle **Show pinned only** with Ctrl+Shift+P and verify the other terms survive. Protect one clip with Ctrl+D and search `keep:true`. Check that Alt+Q still searches for an exact alias. |
 | Settings and focus | Press Ctrl+, and switch tabs with the arrow keys. Change the Windows theme while following system appearance. Try a busy shortcut and check that the draft and previous binding survive. Cancel each file picker and close the vault with Esc. Typing should return to the intended field. |
 | Panel changes | Hover over each toolbar icon until its tip appears. Click to open Settings, the queue and the vault in turn. Check that the old tip disappears, then press Esc. Right-click a result and check that its menu highlight spans the row and shortcuts line up on the right. |
 | Scrolling | With a long history and F3 preview open, rest the pointer on a result. Move with the arrow keys, then scroll in both directions. Check that the pointer does not change selection while stationary. A wheel reversal should stop the previous motion. Spin the wheel across several pages, reverse direction and stop. The list should stop immediately and load only the resting viewport’s thumbnails. Check pixel scrolling on a touchpad. Turn off Windows animation effects, reopen history and repeat. |
+| Input and selection | Compose Chinese text with an IME. Confirm that Enter commits marked text without pasting. Type another query while a page loads, then navigate and paste in a blank test window. Only an item from the final query may arrive. |
 | Groups | Use Ctrl+G, Ctrl+F7 and Shift+F2 to navigate, create and rename. Ctrl+Shift+M must reject a move into a descendant. Ctrl+M moves clips. Deleting a group with Ctrl+Delete should move its contents up one level. |
 | Pinning | Pin two clips with Ctrl+T. Ctrl+Shift+↑ or ↓ changes their order only in that group. Toggle retention with Ctrl+D and confirm it survives a restart. |
 | Selections | Ctrl+click rows 3, 1 and 2. Enter pastes in that order. Ctrl+Shift+Enter reverses it. Change `separator` and repeat. Shift+select more than 96 rows to span pages. |
@@ -281,7 +312,7 @@ Open a blank Notepad file, an empty VS Code tab and a terminal at an idle prompt
 
 For screenshots, use only a synthetic profile. Capture the application window in both themes and inspect the preview, search field and process labels for private details. Record the Windows build and display scale. Keep real clipboard history out of screenshots.
 
-For a repeatable idle sample, quit other instances, start Argus and open the synthetic profile. Open and hide history twice, wait five seconds, then run the following in PowerShell. Leave the popup hidden for ten minutes.
+To sample a single resident process, quit other instances and open the synthetic profile with `idle_unload_ui_secs = 0`, without `--daemon`. Leave the vault locked. Open and hide history twice, wait five seconds, then run the following in PowerShell. Leave the popup hidden for ten minutes.
 
 ```powershell
 $app = @(Get-Process -Name dittors)
@@ -296,6 +327,16 @@ $samples = do {
 } while ($timer.Elapsed.TotalSeconds -le 600)
 $samples | Export-Csv (Join-Path $sample 'idle.csv') -NoTypeInformation
 ```
+
+On Windows, the [hidden-window probe](../crates/clip-app/src/quick_paste/window_test/resource_test.rs) measures the test process at several stages. Prepare the [10,000-clip profile](#start-with-synthetic-history), close it and use the repository root as the working directory.
+
+```powershell
+$env:DITTORS_HIDDEN_DB = (Resolve-Path (Join-Path $profileDir 'history.db')).Path
+try { cargo test --locked --release -p clip-app --bin dittors hidden_resource_probe -- --ignored --nocapture }
+finally { Remove-Item Env:DITTORS_HIDDEN_DB }
+```
+
+For daemon mode, use the [whole-process measurements](BENCHMARKS.md) instead. Include the owner, any UI worker and any vault broker. Record whether the UI is resident or unloaded.
 
 Report the duration, sample count and working-set range separately from private bytes. The app requests cache release after four seconds hidden and a working-set trim after eight seconds. It skips each step if another window is open. Compare reopening after five seconds, ten seconds and two minutes. Check CPU time and handle counts over the interval, then repeat after opening and closing several image pins. Inspect GDI and USER objects as well. A short stable sample cannot establish leak-free operation over days.
 

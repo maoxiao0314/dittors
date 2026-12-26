@@ -2,12 +2,14 @@
 
 Export the tabs you want from CopyQ to an **unencrypted** file. Omit settings and commands. The file can contain private content, so keep it in a local folder you control. Import into a separate profile first.
 
-The examples use Windows PowerShell. On Linux or macOS, run `dittors-cli` with native paths and the same flags. The macOS disk image includes the CLI at `/Applications/DittoRs.app/Contents/MacOS/dittors-cli` after installation. Paths inside a clip still refer to the original filesystem.
+In **Settings → Data → Migrate history**, choose **CopyQ file…** or **CopyQ folder…** to merge into the active profile. For a trial import, run these PowerShell commands from the folder containing the CLI. On Linux and macOS use the [native CLI path](MIGRATION.md) and the same flags.
 
 ```powershell
-dittors-cli.exe import-copyq .\tabs.cpq --out .\preview --limit 100
-dittors-cli.exe import-copyq .\tabs.cpq --out .\preview
+.\dittors-cli.exe import-copyq .\tabs.cpq --out .\preview --limit 100
+.\dittors-cli.exe import-copyq .\tabs.cpq --out .\preview
 ```
+
+The first command inspects up to 100 items. Keep the input unchanged for the second command. Check `existing`, `imported` and `skipped` in the report. The [reader](../crates/clip-migrate/src/copyq.rs) assigns descending timestamps from import time to preserve newest-first order. Original copy dates cannot be inferred from these timestamps.
 
 - The reader accepts unencrypted CopyQ v1–v4 archives, including compressed items. It flattens tabs into ordinary history, maps UTF-8 text, HTML, RTF, PNG, notes and owner titles, and keeps other public MIME payloads under their format names. It never runs imported commands or applies preferences.
 - For a folder, select a directory containing **only exports**. The reader visits regular files in name order without recursion, including plain `*_tab_*.dat` streams, `.cpq`, `.json`, `.jsonl` and `.txt`. Use a tab export for a live profile, encrypted data or tabs that keep attachments in separate files.

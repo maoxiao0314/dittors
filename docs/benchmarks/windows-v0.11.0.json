@@ -1,0 +1,658 @@
+{
+  "date": "2026-12-26T14:16:48.8463650Z",
+  "build": "10.0.26100.0",
+  "processors": 28,
+  "idle": 5,
+  "cpu": 5,
+  "rows": [
+    {
+      "name": "DittoRs",
+      "version": "v0.11.0",
+      "digest": "sha256:0dea7743639babd807c2133c428cdbefb1c44d143bb1b33ae65ec5315e22d22e",
+      "package_bytes": 7220350,
+      "install_bytes": 15488506,
+      "cold_ms": 211.64,
+      "ready_ms": 30.31,
+      "idle": {
+        "processes": 1,
+        "names": [
+          "dittors"
+        ],
+        "ws": 1142784,
+        "private_bytes": 51220480,
+        "handles": 485,
+        "cpu_percent": 0.0223,
+        "visible": false
+      },
+      "popup_ms": 19.311,
+      "action": "typed and hidden",
+      "after": {
+        "processes": 1,
+        "names": [
+          "dittors"
+        ],
+        "ws": 1261568,
+        "private_bytes": 53211136,
+        "handles": 539,
+        "cpu_percent": 0.0111,
+        "visible": false
+      },
+      "data_bytes": 4613365,
+      "cli_ms": [
+        0.396,
+        0.385,
+        0.356,
+        0.402,
+        0.406,
+        0.366,
+        0.374,
+        0.37,
+        0.394
+      ],
+      "like_ms": [
+        0.181,
+        0.186,
+        0.192,
+        0.198,
+        0.199,
+        0.205,
+        0.276,
+        0.191,
+        0.203
+      ],
+      "scan": {
+        "count": 10000,
+        "images": 1000,
+        "query_ms": 0.5126,
+        "samples_ms": [
+          0.5208,
+          0.5116,
+          0.5126,
+          0.502,
+          0.5004,
+          0.4996,
+          0.5188,
+          0.6035,
+          0.5389
+        ],
+        "sqlite": "3.50.4"
+      }
+    },
+    {
+      "name": "Ditto",
+      "version": "3.25.113.0",
+      "digest": "sha256:c21dc05f27f744813e0f19d2d20842546baea160ab366382548aa283e2636216",
+      "package_bytes": 5116571,
+      "install_bytes": 13582770,
+      "cold_ms": 109.4,
+      "ready_ms": 33.91,
+      "idle": {
+        "processes": 1,
+        "names": [
+          "Ditto"
+        ],
+        "ws": 16224256,
+        "private_bytes": 3551232,
+        "handles": 205,
+        "cpu_percent": 0,
+        "visible": false
+      },
+      "popup_ms": 119.95,
+      "action": "typed and hidden",
+      "after": {
+        "processes": 1,
+        "names": [
+          "Ditto"
+        ],
+        "ws": 28180480,
+        "private_bytes": 6832128,
+        "handles": 307,
+        "cpu_percent": 0,
+        "visible": false
+      },
+      "data_bytes": 4641182,
+      "scan": {
+        "count": 10000,
+        "images": 1000,
+        "query_ms": 0.83,
+        "samples_ms": [
+          0.8758,
+          0.8705,
+          0.8345,
+          0.8205,
+          0.8068,
+          0.8065,
+          0.83,
+          0.8256,
+          0.8552
+        ],
+        "sqlite": "3.50.4"
+      }
+    },
+    {
+      "name": "CopyQ",
+      "version": "v17.0.0",
+      "digest": "sha256:1601e47339d4eda19b6f4890a00cbbe7fd00a7e5d5c3b613b9b2c8d3eeb04d19",
+      "package_bytes": 25129743,
+      "install_bytes": 67212103,
+      "cold_ms": 1923.8,
+      "imported": "10000",
+      "ready_ms": 1130.4,
+      "idle": {
+        "processes": 2,
+        "names": [
+          "copyq",
+          "copyq"
+        ],
+        "ws": 77549568,
+        "private_bytes": 25329664,
+        "handles": 668,
+        "cpu_percent": 0,
+        "visible": false
+      },
+      "popup_ms": 153.06,
+      "action": "typed and hidden",
+      "after": {
+        "processes": 2,
+        "names": [
+          "copyq",
+          "copyq"
+        ],
+        "ws": 94216192,
+        "private_bytes": 37142528,
+        "handles": 729,
+        "cpu_percent": 0,
+        "visible": false
+      },
+      "retained": "10000",
+      "copyq": {
+        "images": 1000,
+        "samples_ms": [
+          7,
+          3,
+          8,
+          7,
+          0,
+          10,
+          5,
+          0,
+          11
+        ]
+      },
+      "data_bytes": 817383
+    },
+    {
+      "name": "EcoPaste",
+      "version": "v2.3.0",
+      "digest": "sha256:f452d08f3801f36539ea52fc69ec1a7cf82a88002fc566a4c5c7256b3c420ce9",
+      "package_bytes": 14783812,
+      "install_bytes": 27650751,
+      "cold_ms": 1214.07,
+      "ready_ms": 568.42,
+      "idle": {
+        "processes": 1,
+        "names": [
+          "EcoPaste"
+        ],
+        "ws": 79835136,
+        "private_bytes": 108400640,
+        "handles": 615,
+        "cpu_percent": 0.0111,
+        "visible": false
+      },
+      "popup_ms": 24.923,
+      "action": "typed and hidden",
+      "after": {
+        "processes": 1,
+        "names": [
+          "EcoPaste"
+        ],
+        "ws": 111091712,
+        "private_bytes": 131739648,
+        "handles": 815,
+        "cpu_percent": 0,
+        "visible": false
+      },
+      "data_bytes": 4993910,
+      "scan": {
+        "count": 10000,
+        "images": 1000,
+        "query_ms": 1.7923,
+        "samples_ms": [
+          1.7378,
+          1.7798,
+          1.7923,
+          1.7908,
+          1.7928,
+          1.7952,
+          1.8159,
+          1.827,
+          1.6195
+        ],
+        "sqlite": "3.50.4"
+      }
+    },
+    {
+      "name": "ClipboardX",
+      "version": "v0.8.24",
+      "digest": "sha256:311e74492c652b1a4098723f6adcaa036d3ed2ea881edd9445e8e828d58e53de",
+      "package_bytes": 16745907,
+      "install_bytes": 44529664,
+      "cold_ms": 626.76,
+      "ready_ms": 44.67,
+      "idle": {
+        "processes": 1,
+        "names": [
+          "ClipboardX"
+        ],
+        "ws": 37400576,
+        "private_bytes": 94916608,
+        "handles": 536,
+        "cpu_percent": 0,
+        "visible": false
+      },
+      "popup_ms": 2.914,
+      "action": "typed and hidden",
+      "after": {
+        "processes": 1,
+        "names": [
+          "ClipboardX"
+        ],
+        "ws": 45154304,
+        "private_bytes": 100933632,
+        "handles": 569,
+        "cpu_percent": 0.0112,
+        "visible": false
+      },
+      "data_bytes": 7450822,
+      "scan": {
+        "count": 10000,
+        "images": 1000,
+        "query_ms": 1.9653,
+        "samples_ms": [
+          2.1297,
+          1.9653,
+          1.8977,
+          1.8734,
+          1.8351,
+          1.9311,
+          2.1097,
+          2.0415,
+          2.0821
+        ],
+        "sqlite": "3.50.4"
+      }
+    }
+  ],
+  "blank": {
+    "cold_ms": 211.64,
+    "loaded_crt": [],
+    "system_crt": [
+      "vcruntime140_1_clr0400.dll",
+      "vcruntime140_clr0400.dll"
+    ],
+    "wake": "second launch",
+    "popup_visible": true,
+    "doctor_exit": 0
+  },
+  "repeat": {
+    "date": "2026-12-26T14:25:44.7776756Z",
+    "build": "10.0.26100.0",
+    "processors": 28,
+    "idle": 5,
+    "cpu": 5,
+    "rows": [
+      {
+        "name": "DittoRs",
+        "version": "v0.11.0",
+        "digest": "sha256:0dea7743639babd807c2133c428cdbefb1c44d143bb1b33ae65ec5315e22d22e",
+        "package_bytes": 7220350,
+        "install_bytes": 15488506,
+        "cold_ms": 187.9,
+        "ready_ms": 29.81,
+        "idle": {
+          "processes": 1,
+          "names": [
+            "dittors"
+          ],
+          "ws": 1146880,
+          "private_bytes": 51122176,
+          "handles": 484,
+          "cpu_percent": 0,
+          "visible": false
+        },
+        "popup_ms": 21.369,
+        "action": "typed and hidden",
+        "after": {
+          "processes": 1,
+          "names": [
+            "dittors"
+          ],
+          "ws": 1196032,
+          "private_bytes": 53051392,
+          "handles": 541,
+          "cpu_percent": 0,
+          "visible": false
+        },
+        "data_bytes": 4613365,
+        "cli_ms": [
+          0.426,
+          0.397,
+          0.43,
+          0.405,
+          0.399,
+          0.393,
+          0.478,
+          0.434,
+          0.447
+        ],
+        "like_ms": [
+          0.181,
+          0.186,
+          0.18,
+          0.22,
+          0.186,
+          0.183,
+          0.191,
+          0.185,
+          0.19
+        ],
+        "scan": {
+          "count": 10000,
+          "images": 1000,
+          "query_ms": 0.4358,
+          "samples_ms": [
+            0.4315,
+            0.4527,
+            0.4358,
+            0.4282,
+            0.4367,
+            0.4187,
+            1.2085,
+            0.463,
+            0.4019
+          ],
+          "sqlite": "3.50.4"
+        }
+      },
+      {
+        "name": "Ditto",
+        "version": "3.25.113.0",
+        "digest": "sha256:c21dc05f27f744813e0f19d2d20842546baea160ab366382548aa283e2636216",
+        "package_bytes": 5116571,
+        "install_bytes": 13582770,
+        "cold_ms": 95.4,
+        "ready_ms": 15.77,
+        "idle": {
+          "processes": 1,
+          "names": [
+            "Ditto"
+          ],
+          "ws": 16216064,
+          "private_bytes": 3612672,
+          "handles": 205,
+          "cpu_percent": 0,
+          "visible": false
+        },
+        "popup_ms": 104.012,
+        "action": "typed and hidden",
+        "after": {
+          "processes": 1,
+          "names": [
+            "Ditto"
+          ],
+          "ws": 28229632,
+          "private_bytes": 6811648,
+          "handles": 307,
+          "cpu_percent": 0,
+          "visible": false
+        },
+        "data_bytes": 4641182,
+        "scan": {
+          "count": 10000,
+          "images": 1000,
+          "query_ms": 0.6621,
+          "samples_ms": [
+            0.7179,
+            0.6571,
+            0.6742,
+            0.6838,
+            0.6523,
+            0.6621,
+            0.719,
+            0.6595,
+            0.661
+          ],
+          "sqlite": "3.50.4"
+        }
+      },
+      {
+        "name": "CopyQ",
+        "version": "v17.0.0",
+        "digest": "sha256:1601e47339d4eda19b6f4890a00cbbe7fd00a7e5d5c3b613b9b2c8d3eeb04d19",
+        "package_bytes": 25129743,
+        "install_bytes": 67212103,
+        "cold_ms": 1554.48,
+        "imported": "10000",
+        "ready_ms": 960.01,
+        "idle": {
+          "processes": 2,
+          "names": [
+            "copyq",
+            "copyq"
+          ],
+          "ws": 77561856,
+          "private_bytes": 25280512,
+          "handles": 668,
+          "cpu_percent": 0,
+          "visible": false
+        },
+        "popup_ms": 136.102,
+        "action": "typed and hidden",
+        "after": {
+          "processes": 2,
+          "names": [
+            "copyq",
+            "copyq"
+          ],
+          "ws": 94089216,
+          "private_bytes": 36913152,
+          "handles": 725,
+          "cpu_percent": 0,
+          "visible": false
+        },
+        "retained": "10000",
+        "copyq": {
+          "images": 1000,
+          "samples_ms": [
+            7,
+            6,
+            3,
+            7,
+            3,
+            5,
+            5,
+            7,
+            0
+          ]
+        },
+        "data_bytes": 817383
+      },
+      {
+        "name": "EcoPaste",
+        "version": "v2.3.0",
+        "digest": "sha256:f452d08f3801f36539ea52fc69ec1a7cf82a88002fc566a4c5c7256b3c420ce9",
+        "package_bytes": 14783812,
+        "install_bytes": 27650751,
+        "cold_ms": 782.96,
+        "ready_ms": 429.01,
+        "idle": {
+          "processes": 1,
+          "names": [
+            "EcoPaste"
+          ],
+          "ws": 79613952,
+          "private_bytes": 107098112,
+          "handles": 619,
+          "cpu_percent": 0.0111,
+          "visible": false
+        },
+        "popup_ms": 17.721,
+        "action": "typed and hidden",
+        "after": {
+          "processes": 1,
+          "names": [
+            "EcoPaste"
+          ],
+          "ws": 113115136,
+          "private_bytes": 133914624,
+          "handles": 830,
+          "cpu_percent": 0.0112,
+          "visible": false
+        },
+        "data_bytes": 4993910,
+        "scan": {
+          "count": 10000,
+          "images": 1000,
+          "query_ms": 1.394,
+          "samples_ms": [
+            1.3962,
+            1.4491,
+            1.5468,
+            1.382,
+            1.394,
+            1.387,
+            1.3881,
+            1.4074,
+            1.3461
+          ],
+          "sqlite": "3.50.4"
+        }
+      },
+      {
+        "name": "ClipboardX",
+        "version": "v0.8.24",
+        "digest": "sha256:311e74492c652b1a4098723f6adcaa036d3ed2ea881edd9445e8e828d58e53de",
+        "package_bytes": 16745907,
+        "install_bytes": 44529664,
+        "cold_ms": 608.59,
+        "ready_ms": 39.74,
+        "idle": {
+          "processes": 1,
+          "names": [
+            "ClipboardX"
+          ],
+          "ws": 39211008,
+          "private_bytes": 94945280,
+          "handles": 540,
+          "cpu_percent": 0,
+          "visible": false
+        },
+        "popup_ms": 3.489,
+        "action": "typed and hidden",
+        "after": {
+          "processes": 1,
+          "names": [
+            "ClipboardX"
+          ],
+          "ws": 46891008,
+          "private_bytes": 100868096,
+          "handles": 573,
+          "cpu_percent": 0,
+          "visible": false
+        },
+        "data_bytes": 7450822,
+        "scan": {
+          "count": 10000,
+          "images": 1000,
+          "query_ms": 1.7667,
+          "samples_ms": [
+            1.9581,
+            1.7503,
+            1.6972,
+            1.7198,
+            1.7811,
+            1.7667,
+            1.6926,
+            1.7773,
+            1.7874
+          ],
+          "sqlite": "3.50.4"
+        }
+      }
+    ],
+    "blank": {
+      "cold_ms": 187.9,
+      "loaded_crt": [],
+      "system_crt": [
+        "vcruntime140_1_clr0400.dll",
+        "vcruntime140_clr0400.dll"
+      ],
+      "wake": "second launch",
+      "popup_visible": true,
+      "doctor_exit": 0
+    }
+  },
+  "hotkey_probe": {
+    "date": "2026-12-26T14:20:50.3703499Z",
+    "build": "10.0.26100.0",
+    "processors": 28,
+    "blank": {
+      "target_active": true,
+      "cold_ms": 203.49,
+      "first_hotkey_ms": 28.38,
+      "hidden_ready_ms": 796.0360000000001
+    },
+    "input_idle": {
+      "visible_ms": [
+        491.542,
+        480.955,
+        466.994
+      ],
+      "selectable_us": [
+        498315,
+        483533,
+        463317
+      ],
+      "frame_us": [
+        498429,
+        484181,
+        463958
+      ]
+    },
+    "settled": {
+      "visible_ms": [
+        12.302,
+        12.37,
+        13.58
+      ],
+      "selectable_us": [
+        21430,
+        22727,
+        38161
+      ],
+      "frame_us": [
+        22071,
+        24661,
+        42295
+      ]
+    },
+    "reopen": {
+      "visible_ms": [
+        4.95,
+        5.687,
+        5.828
+      ],
+      "selectable_us": [
+        6367,
+        7144,
+        5942
+      ],
+      "frame_us": [
+        6530,
+        7574,
+        6171
+      ]
+    }
+  }
+}

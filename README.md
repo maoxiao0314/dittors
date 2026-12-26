@@ -11,13 +11,11 @@
 
 **Windows 10 22H2 / 11 (x64 and ARM64) · Linux (x86_64, X11 and Wayland) · macOS 13+ (Apple Silicon and Intel)**
 
-DittoRs is a native clipboard manager built with Rust and GPUI. Import your [Ditto](https://github.com/sabrogden/Ditto) groups, pins and aliases, search history, paste a selection or queue clips in order. The interface follows the system language or your choice of English or Simplified Chinese.
+DittoRs is a native clipboard manager built with Rust and GPUI Kit. Import your [Ditto](https://github.com/sabrogden/Ditto) groups, pins and aliases, search history, paste a selection or queue clips in order. The interface follows the system language or your choice of English or Simplified Chinese.
 
-**v0.11.0** speeds up batch imports, link and code filters, and short OCR searches. It also fixes lost notes on import and prevents pastes to a changed target. [Measurements and limits](docs/benchmarks/v0.11.0.md)
+**v0.11.0** improves batch imports and short Chinese queries. The released Linux CLI imported 100,000 synthetic Ditto clips in a median of **4.34 seconds**. After restoring a backup, we checked every format and payload byte. [Test details](docs/benchmarks/v0.11.0.md) · [Five clipboard managers compared](#clipboard-tools-compared)
 
 [Back up your profile](docs/MIGRATION.md#upgrading-dittors) before upgrading. The first writable open updates the indexes. Keep the original backup for rollback.
-
-**25.43 GB → 1.78 GB** · In [one read-only import](docs/PERFORMANCE.md), DittoRs preserved **38,088 clips and 90,234 format payloads**. The figures compare the source database with the deduplicated, losslessly compressed payloads.
 
 **Windows** · [**x64 MSI**](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/DittoRs-0.11.0-windows-x64.msi) · [x64 ZIP](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/dittors-v0.11.0-x86_64-pc-windows-msvc.zip) · [**ARM64 MSI**](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/DittoRs-0.11.0-windows-arm64.msi) · [ARM64 ZIP](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/dittors-v0.11.0-aarch64-pc-windows-msvc.zip) · [Scoop](#scoop)
 
@@ -51,7 +49,7 @@ DittoRs is a native clipboard manager built with Rust and GPUI. Import your [Dit
 
 1. Use [Scoop](#scoop) or install the MSI for your account and launch **DittoRs** from Start. For a portable copy, extract the entire ZIP to a writable folder and run `dittors.exe`. The source archives on GitHub contain code only.
 2. Copy a line of text. Return to your editor, press **Ctrl + backtick** to open history, type a few words and press **Enter**. You can also click the tray icon to show or hide history. Right-click for the menu.
-3. Press **Ctrl+,** for settings or **Ctrl+O** to [import from Ditto](#import-from-ditto). If the shortcut is already taken, right-click the tray icon and choose **Settings**. **Open logs folder** takes you to the current profile and its `capture.log`.
+3. Press **Ctrl+,** for settings or **Ctrl+O** to [import from Ditto](#import-from-ditto). If the shortcut is already taken, right-click the tray icon and choose **Settings**. **Open Logs Folder** takes you to the current profile and its `capture.log`.
 
 Choose **Settings → General → Language** to switch immediately. In `config.toml`, `language = "auto"` selects Simplified Chinese for Chinese Windows display languages and English otherwise. Use `"en"` or `"zh-CN"` to override it.
 
@@ -144,9 +142,9 @@ A fresh, empty profile shows the history shortcut and offers imports from Ditto,
 
 ## Find and paste
 
-Each data directory runs one instance. Starting DittoRs again opens the existing window and leaves paused capture paused.
+One desktop instance handles capture for each data directory. Starting DittoRs again opens the existing window and leaves paused capture paused.
 
-Search covers the first **131,072 Unicode characters** of each ordinary text clip. List summaries use at most 2,000 characters. The original paste payload stays intact. New Ditto imports also match a distinct short title and body. Profiles without extended text indexing rebuild the index on first open. Existing version 1 profiles keep their indexed text.
+Search covers the first **131,072 Unicode characters** of each ordinary text clip. List summaries use at most 2,000 characters. The original paste payload stays intact. New Ditto imports also match a distinct short title and body. Search also accepts one or two Chinese characters. It uses a field-aware short-term index when possible and falls back to a database query when needed.
 
 Choose **Links** or **Code** to add `type:link` or `type:code` to your query. **All** clears the type while keeping other filters. Hover over a result to pin, copy, edit, float an image or delete the clip. Select a color to copy its HEX, RGB or HSL value from the preview.
 
@@ -190,9 +188,11 @@ Under **Settings → Shortcuts**, click a binding and press the new keys. Esc ca
 
 Hiding the window keeps your text draft in memory until you exit DittoRs. Press Esc twice to discard changes. In the editor, Ctrl+S replaces the clip with plain text and Ctrl+Shift+S saves a new clip. On macOS, ⌘S and ⇧⌘S also work. Use **Save image as…** in the menu or preview for full-resolution PNG or WebP.
 
+Windows supports 38 configurable in-window actions and four global actions. Global shortcuts use `RegisterHotKey` without a low-level keyboard hook.
+
 ### Unload the popup while idle
 
-To release the renderer when the popup is hidden, set `idle_unload_ui_secs = 60` at the top level of `config.toml` and restart DittoRs. The native owner keeps listening for copies and shortcuts. The next wake starts the UI again, so it takes longer. Editor drafts, pins and queued pastes keep the UI alive.
+To release the renderer when the popup is hidden, set `idle_unload_ui_secs = 60` at the top level of `config.toml` and restart DittoRs. The native owner keeps listening for copies and shortcuts. The next wake rebuilds the UI and can take noticeably longer. [Compare memory and wake time](docs/benchmarks/v0.11.0.md#desktop-and-binary-sizes). Editor drafts, pins and queued pastes keep the UI alive.
 
 The default value of `0` keeps the popup preloaded. You can also start `dittors --daemon` for one split-mode session. It uses a 60-second timeout if the configured value is zero.
 
@@ -215,6 +215,8 @@ The last search skips 20 matching clips and prints the next 20. Add `--count-onl
 
 Choose **Settings → Data → Migrate history** to import a CopyQ export, an offline EcoPaste or ClipboardX database, or a JSONL file. The [migration guide](docs/MIGRATION.md) lists supported versions and examples. Keep the original asset folders alongside the database.
 
+Short text can live directly in SQLite. Larger payloads are deduplicated and stored in packs. For a complete profile, use a [backup](#privacy-and-recovery). Copying only `history.db` can leave images and other payloads behind.
+
 Use `dittors-cli.exe export-jsonl history.jsonl` to exchange ordinary history. Keep the JSONL and its `.assets` folder together. Both are unencrypted. The vault is excluded.
 
 ## Privacy and recovery
@@ -223,7 +225,7 @@ Use `dittors-cli.exe export-jsonl history.jsonl` to exchange ordinary history. K
 
 **Ordinary history, screenshots and their backups are unencrypted.** The default policy skips detected credentials in live text. You can switch to `ephemeral` for temporary memory storage or initialize the vault and select `vault`. Detection can miss secrets. Existing clips and imports stay in ordinary history.
 
-**Settings → Privacy** explains each detector. Test a sample in memory, add a case-sensitive keyword or a Rust regular expression, or add a narrow exception. An exception allows the entire matching text. Keep system privacy markers on to protect password manager copies. Optional skip notifications name the category only. See the example for [Windows](docs/windows-config.example.toml), [Linux](docs/linux-config.example.toml) or [macOS](docs/macos-config.example.toml).
+**Settings → Privacy** explains each detector. Use **Test saved rules** with a synthetic sample. Add a case-sensitive keyword, a Rust regular expression or a narrow exception. An exception allows the entire matching text. Keep system privacy markers on to protect password manager copies. Optional skip notifications name the category only. See the example for [Windows](docs/windows-config.example.toml), [Linux](docs/linux-config.example.toml) or [macOS](docs/macos-config.example.toml).
 
 Edit limits directly in **Settings → Data**. Press Enter to save or click Undo. Count and age limits apply to ordinary history, including imports. Both default to unlimited. Pinned clips and clips marked Keep are exempt. Capture size limits apply to new copies. **Privacy** lets you ignore specific executables and, optionally, unknown sources. If a copy is missing, check `capture.log` in the profile directory. It records skip reasons without clipboard contents.
 
@@ -241,38 +243,21 @@ For a suspected privacy issue, see [private reporting](SECURITY.md). The [perfor
 
 ## Clipboard tools compared
 
-These examples cover workflows documented by each project. Follow the links for details.
+Windows 11 x64, 26 December 2026. We ran all five applications in order in two fresh offline Windows Sandboxes. Each had 9,000 bilingual strings and 1,000 synthetic PNGs. File sizes matched across runs (MiB). Times show **first run / repeat** in ms.
 
-| Tool | Platform | Typical workflow |
-| --- | --- | --- |
-| DittoRs | Windows 10 22H2 / 11, Linux, macOS 13+ | Read-only Ditto import, a paste queue, a separate encrypted vault and offline OCR on Windows and macOS |
-| [Ditto](https://github.com/sabrogden/Ditto#readme) | Windows | Store text, images, HTML and custom formats locally and paste back into the previous window |
-| [ClipboardX](https://github.com/GXSZone/ClipboardX#readme) | Windows, macOS, Linux | Read-only Ditto import, offline OCR, account vault, sequential paste and WebDAV sync |
-| [EcoPaste 2.1](https://github.com/ayangweb/EcoPaste/releases/tag/v2.1.0) | Windows 10/11, macOS 13+ | Group search, rich previews, per-app rules, backup and restore |
-| [CopyQ](https://github.com/hluk/CopyQ#readme) | Windows, macOS, Linux | Edit clips in tabs and automate custom formats with [scripts](https://copyq.readthedocs.io/en/stable/scripting-api.html) |
-| [Windows Win+V](https://support.microsoft.com/en-us/windows/apps/using-the-clipboard) | Built into Windows | Pin or sync text, HTML and bitmaps, with up to 25 entries and a 4 MB limit per item |
+| Product | Download | Extracted | 10k history | First start | Restart with 10k | Open history |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| DittoRs v0.11.0 | 6.89 | 14.77 | 4.40 | 211.64 / 187.90 | 30.31 / 29.81 | 19.31 / 21.37 |
+| Ditto 3.25.113.0 | 4.88 | 12.95 | 4.43 | 109.40 / 95.40 | 33.91 / 15.77 | 119.95 / 104.01 |
+| CopyQ v17.0.0 | 23.97 | 64.10 | 0.78 | 1923.80 / 1554.48 | 1130.40 / 960.01 | 153.06 / 136.10 |
+| EcoPaste v2.3.0 | 14.10 | 26.37 | 4.76 | 1214.07 / 782.96 | 568.42 / 429.01 | 24.92 / 17.72 |
+| ClipboardX v0.8.24 | 15.97 | 42.47 | 7.11 | 626.76 / 608.59 | 44.67 / 39.74 | 2.91 / 3.49 |
 
-On Windows, DittoRs has **42 configurable shortcuts**. The four global actions use `RegisterHotKey`. DittoRs installs no `WH_KEYBOARD_LL` keyboard hook.
+Startup ends at input idle. Open history measures a settled, populated app until its window becomes visible. CopyQ includes a CLI round trip. The others use hotkeys. On empty profiles, DittoRs needed a second launch in both runs. With a blank test window in focus, a separate check succeeded on the first shortcut. [Activation tests, process trees and raw results](docs/BENCHMARKS.md)
 
-On 100,000 synthetic clips, a mixed Ditto import took **11.70 s** in v0.11.0, down from 14.54 s in v0.10.0. The profile shrank from 104.99 to 92.16 MiB. All 33 Linux CLI checks returned the same results. Counting `ocr:编译` fell from 50.14 to 0.91 ms. Counting `中文` rose from 0.85 to 1.01 ms. [Test setup, raw runs and million-row results](docs/benchmarks/v0.11.0.md)
+DittoRs used **48.85 / 48.75 MiB** of private memory at idle and **50.75 / 50.59 MiB** after searching and hiding. Median CLI queries took **0.385 / 0.426 ms** for `09999` and **0.198 / 0.186 ms** for `剪贴`. Each run used one warm-up and nine timed searches, excluding process startup and drawing.
 
-In a [Windows 11 scrolling test](docs/PERFORMANCE.md#rapid-scrolling) with 10,000 synthetic clips and 300 events, the P95 difference between requested and actual list position was **0 px** for both line and pixel input. This excludes device and display latency.
-
-### Windows Sandbox measurements · v0.6.1
-
-Windows 11 x64, Core i7-14700HX, 32 GiB RAM. Each tool loaded the same 9,000 bilingual clips and 1,000 PNGs. DittoRs uses medians from three complete runs on December 24. The other tools use one run each on December 23. Sizes and process-tree memory are in MiB.
-
-| Build | Extracted | Profile | Idle private | Cold start ms | Restart with 10k ms |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| DittoRs v0.6.1 candidate | 28.58 | 3.28 | 49.30 | 496 | 40 |
-| Ditto 3.25.113.0 | 12.95 | 4.43 | 3.39 | 108 | 18 |
-| CopyQ v17.0.0 | 64.10 | 0.78 | 23.84 | 2,123 | 1,084 |
-| EcoPaste v2.1.0 | 26.23 | 4.76 | 103.71 | 677 | 383 |
-| ClipboardX v0.8.24 | 42.47 | 7.11 | 90.73 | 614 | 44 |
-
-Startup ends at the Windows input-idle signal. DittoRs finished preparing the hidden window at 1.22 seconds. The table uses private bytes because Windows can reclaim working-set pages.
-
-Median DittoRs FTS5 query time was **0.539 ms** for 10,000 clips. In a separate 100,000-clip CLI test, three selected app, type and alias queries ran **4–24× faster** than the first optimization snapshot. [Methods, samples and limits](docs/BENCHMARKS.md)
+In a separate Linux test on one million clips, all 33 results matched between v0.10.0 and v0.11.0. Counting every `ocr:编译` match fell from 72.702 ms to 1.748 ms. Fetching the first page of `中文` rose from 0.280 ms to 0.291 ms. [Version comparison and reproduction steps](docs/benchmarks/v0.11.0.md)
 
 ## Build on Linux
 

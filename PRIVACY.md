@@ -1,35 +1,53 @@
 # DittoRs privacy policy
 
-DittoRs works offline by default on Windows, Linux and macOS. It collects no telemetry. Capture, search and supported OCR run locally.
+DittoRs works offline by default on Windows, Linux and macOS. It collects no telemetry. Clipboard capture and search run locally. Windows and macOS use the system's offline OCR engine.
+
+## What stays on disk
+
+**Ordinary history is unencrypted.** Treat the entire profile as private. It can include clipboard text, screenshots, file paths, source application names, OCR results, notes, aliases and your configuration. Some short text lives directly in SQLite. Other payloads use shared packs or individual files. Keep database sidecars and the `.short-terms-v2` search index private too.
+
+A [profile backup](docs/MIGRATION.md#upgrading-dittors) includes ordinary history and configuration without encryption. Vault entries remain encrypted. JSONL exports omit the vault, but their text and attachment directories may contain private information. Review both before sharing.
+
+Deleting an item removes it from history. A shared pack can retain unused bytes until collection and compaction. Deletion does not securely erase old database pages, backups or copies outside DittoRs. The Windows installer preserves your profile when you uninstall the app.
 
 ## History and protection rules
 
-Ordinary history, images and file paths are stored unencrypted in your data directory. Backups include ordinary history and configuration in plain text. Vault entries stay encrypted. JSONL exports omit the vault but can contain private data in ordinary history or binary attachments.
+In **Settings → Privacy**, choose how to handle new copies. By default, DittoRs checks supported privacy markers before reading the clipboard payload. These include Windows history exclusions, the Linux password-manager hint and macOS concealed or transient pasteboard types. Disabling this protection can save passwords copied from other apps.
 
-Deleting an entry removes it from history. A shared pack can still contain unused bytes until collection and compaction. Deletion does not securely erase old pages, backups or copies outside DittoRs.
+You can exclude recognized source apps. On Wayland the source app is unknown, so setting `ignore_unknown_source = true` can stop normal capture. Text exceptions never override an ignored source or an enabled system marker.
 
-Short-search indexes in the profile database and `.short-terms-v2` contain keyed term identifiers and row references. Protect these files along with ordinary history. In the optional split mode the desktop and background processes exchange local requests through private pipes on this device.
+The built-in text rules recognize private keys and certificates, known API key prefixes, password assignments and connection strings, Bearer tokens and JWTs, and high-entropy strings. The rules inspect multiple representations, including supported Windows UTF-16 URL and filename formats. A short Bearer token in an authorization header can trigger protection.
 
-In **Settings → Privacy**, system flags are checked before reading clipboard content. Turning this protection off can save passwords copied from password managers. Text exceptions cannot bypass these flags or an ignored source. Copies that match enabled text rules are skipped by default. You can choose temporary memory storage or initialize an encrypted vault instead.
+| When a text rule matches | What happens |
+| --- | --- |
+| `skip` (default) | Drop the copy without adding it to history. |
+| `ephemeral` | Keep matching text in memory until expiry, 60 seconds by default. |
+| `vault` | Save matching text in the separate encrypted vault. Create the vault with a master password first. It can accept new entries while locked. |
 
-Built-in detectors cover private keys and certificates, known API key prefixes, password assignments and connection strings, Bearer tokens and JWTs, and high-entropy strings. Categories can overlap. The same text checks guard OCR results and prevent saving sensitive text edits. Detection is imperfect. Changing rules does not reclassify existing history or encrypt imports. OCR runs after image capture, so a protected result cannot remove the original screenshot.
+### Custom rules and exceptions
 
-An explicit authorization header can contain a short Bearer token. The detector also checks later matches on the same input when the first occurrence looks like prose or code. A credential-shaped value can still be legitimate text. Use the in-memory tester to check your own examples.
+Keywords are literal, case-sensitive substrings. Regular expressions use Rust regex syntax. Protection and exception lists each accept up to 32 entries of at most 256 bytes each. Invalid, excessively complex or empty-matching expressions are rejected.
 
-Changing text rules invalidates cached thumbnails and pending preview work. In background mode the profile owner remembers IDs of images flagged by OCR across popup restarts for the lifetime of that owner. This costs memory as the set grows. This guard does not erase saved images, re-scan old history or persist a new classification across app restarts.
+An exception allows the **whole matching text**, including any secrets it contains. Other clipboard representations are checked separately. Prefer narrow exceptions such as `^project-0$`. Rules are saved in plain text in `config.toml`. Never use an actual password as a rule.
 
-Custom keywords are literal, case-sensitive substrings. Regular expressions use Rust regex syntax. An exception allows the **whole matching text**, including any secrets it contains. Other clipboard representations are still checked independently. Prefer narrow exceptions such as `^project-0$`. Protection and exception lists each accept up to 32 entries of at most 256 bytes each. Invalid, excessively complex or empty-matching patterns are rejected.
+Use **Test saved rules** with invented text. The tester runs in memory and does not save its input to history, configuration or logs. It checks text only. Copying a sample from another app can trigger capture before it reaches the tester. Optional skip notices show only a rule category.
 
-Rules are saved in `config.toml` in plain text. Use synthetic examples in the rule tester. The tester evaluates the text in memory and does not save it to history, configuration or logs. Copying a sample in another application can still trigger normal capture before it reaches the tester. Optional skip notices show only a category. Locking the vault cannot recall content already copied elsewhere.
+### Limits of detection
+
+Detection can miss secrets or flag ordinary text. The rules also check text edits and OCR results, but changing them does not encrypt earlier history or imports. OCR runs after image capture. Rejecting sensitive OCR text does not remove the underlying screenshot. Pause monitoring before copying private images.
+
+Changing rules invalidates cached thumbnails and pending preview work. In background mode the profile owner remembers the IDs of images flagged by OCR across popup restarts. This protection lasts until the owner exits. It does not re-scan old history.
 
 ## Vault sessions and hidden windows
 
-The default popup stays in memory while hidden. In optional background mode, a native process still monitors the clipboard when the renderer exits. Hiding or unloading the UI does not pause monitoring. Use Pause to stop new captures.
+The default popup stays in memory when hidden. With `--daemon` or a positive `idle_unload_ui_secs`, a background process owns the profile and can continue monitoring after the UI worker exits. The two processes exchange requests over local pipes. Hiding the popup does not pause capture. Choose **Pause Monitoring** from the tray or menu bar where available.
 
-Unlocking starts a local Vault broker for that session. It handles key derivation and decryption. Locking revokes pending private copies and ends that session. Previously copied text can remain in another application or the system clipboard. Windows text checks include native UTF-16 URL and filename formats even without a byte-order mark.
+A separate local Vault broker derives the decryption key and handles one unlocked session. The vault locks after 300 seconds of inactivity by default. Locking revokes pending private copies and ends the session. It cannot recall text already on the system clipboard or in another application.
 
 ## Optional update checks
 
-A manual check or an explicitly enabled periodic check uses system curl to request the [latest release metadata](https://api.github.com/repos/maoxiao0314/DittoRs/releases/latest) over HTTPS with the fixed user agent `DittoRs`. GitHub receives ordinary connection metadata such as your IP address. DittoRs sends no device identifiers, clipboard history, settings or diagnostic reports. Version comparison happens locally. Automatic checks run at most once per 24 hours per profile. Checking never installs an update.
+Use **Settings → About → Check for updates** to request the [latest release metadata](https://api.github.com/repos/maoxiao0314/DittoRs/releases/latest) from GitHub. **Check once a day** is off by default. When enabled, the profile owner records the automatic attempt in `.last-update-check` and waits at least 24 hours before another automatic check. Manual checks remain available.
+
+The request uses system curl over HTTPS with the fixed user agent `DittoRs`. GitHub receives ordinary connection metadata such as your IP address. DittoRs sends no device identifiers, clipboard history, settings or diagnostic reports. Version comparison happens locally. Checking never installs an update.
 
 [Data directory and recovery options](README.md#privacy-and-recovery) · [Report a security issue](SECURITY.md)

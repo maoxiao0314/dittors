@@ -297,4 +297,4 @@ The original Windows 11 screenshots at 150% scaling used 11 synthetic clips and 
 - Encode UNC hosts in the SQLite path for read-only imports. Keep spaces and reserved characters escaped.
 - Match the CLI version banner to `dittors-cli.exe`. Both Windows executables use the workspace version. Tagged builds produce a portable ZIP, an MSI and `SHA256SUMS.txt`.
 
-See the [Windows measurements](docs/PERFORMANCE.md#windows-11-reference-measurements) for the 25 GB migration and the idle session.
+See the [archived Windows measurements](https://github.com/maoxiao0314/DittoRs/blob/v0.2.0/docs/PERFORMANCE.md#windows-11-reference-measurements) for the original migration and idle session.

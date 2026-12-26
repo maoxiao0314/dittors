@@ -11,13 +11,11 @@
 
 **Windows 10 22H2 / 11（x64、ARM64）· Linux（x86_64，X11、Wayland）· macOS 13+（Apple 芯片、Intel）**
 
-DittoRs 是用 Rust 和 GPUI 编写的原生剪贴板管理器。可从 [Ditto](https://github.com/sabrogden/Ditto) 迁入分组、置顶与别名，搜索历史、批量粘贴或按顺序使用队列。界面跟随系统语言，也可手动选择简体中文或英文。
+DittoRs 是用 Rust 和 GPUI Kit 编写的原生剪贴板管理器。可从 [Ditto](https://github.com/sabrogden/Ditto) 迁入分组、置顶与别名，搜索历史、批量粘贴或按顺序使用队列。界面跟随系统语言，也可手动选择简体中文或英文。
 
-**v0.11.0** 加快批量导入、链接和代码筛选，以及 OCR 短词计数。修复导入备注丢失，并在目标窗口变化时取消自动粘贴。[实测数据与适用范围](docs/benchmarks/v0.11.0.md)
+**v0.11.0** 改进了批量导入和中文短词检索。用正式 Linux 版导入 10 万条合成 Ditto 图文记录，中位耗时 **4.34 秒**，恢复备份后逐条核对了格式与原始字节。[实测过程](docs/benchmarks/v0.11.0.md) · [五款工具对比](#剪贴板工具对比)
 
 升级前请先[备份当前数据](docs/MIGRATION.md#upgrading-dittors)。第一次以可写方式打开时会更新索引，回退时请用旧版恢复原备份。
-
-**25.43 GB → 1.78 GB** · 一次[只读迁移实测](docs/PERFORMANCE.md)中，完整迁入 **38,088 条记录、90,234 个格式载荷**。前者为源库大小，后者为去重、无损压缩后的载荷大小。
 
 **Windows** · [**x64 MSI**](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/DittoRs-0.11.0-windows-x64.msi) · [x64 ZIP](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/dittors-v0.11.0-x86_64-pc-windows-msvc.zip) · [**ARM64 MSI**](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/DittoRs-0.11.0-windows-arm64.msi) · [ARM64 ZIP](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/dittors-v0.11.0-aarch64-pc-windows-msvc.zip) · [Scoop](#scoop)
 
@@ -144,9 +142,9 @@ CI 已完成 [Apple 芯片原生测试与 Intel 交叉编译](docs/ARCHITECTURE.
 
 ## 搜索与粘贴
 
-每个数据目录只运行一个实例。再次启动 DittoRs 会打开已有窗口，暂停中的监听会保持暂停。
+每个数据目录由一个桌面实例负责监听。再次启动 DittoRs 会打开已有窗口，暂停中的监听会保持暂停。
 
-普通文本可搜索前 **131,072 个 Unicode 字符**，列表摘要最多 2,000 个字符，粘贴仍使用完整原文。新导入的 Ditto 记录即使标题与短正文不同，也能分别检索。缺少扩展正文索引的旧库会在首次打开时重建索引，已有版本 1 的数据库保留原索引内容。
+普通文本可搜索前 **131,072 个 Unicode 字符**，列表摘要最多 2,000 个字符，粘贴仍使用完整原文。新导入的 Ditto 记录即使标题与短正文不同，也能分别检索。一两个汉字也能直接查找。命中短词索引时可按字段筛选，索引不可用时会回退到数据库查询。
 
 点击**链接**或**代码**可添加 `type:link` 或 `type:code`。选择**全部**只清除类型，其余条件保留。悬停在条目上可置顶、复制、编辑、贴图或删除。选中色值后，可在预览里直接复制 HEX、RGB 或 HSL。
 
@@ -190,9 +188,11 @@ CI 已完成 [Apple 芯片原生测试与 Intel 交叉编译](docs/ARCHITECTURE.
 
 隐藏窗口会将编辑草稿保留在内存中，退出程序后清除。连续按两次 Esc 可放弃修改。编辑文本时按 Ctrl+S 以纯文本替换原条目，按 Ctrl+Shift+S 另存为新条目。macOS 也支持 ⌘S 和 ⇧⌘S。右键菜单和预览栏的“图片另存为…”支持按原始分辨率导出 PNG 或 WebP。
 
+Windows 可自定义 38 个窗口内动作和 4 个全局动作。全局热键使用系统 `RegisterHotKey`，不安装底层键盘钩子。
+
 ### 空闲时卸载弹窗
 
-要在弹窗隐藏后释放渲染资源，在 `config.toml` 顶层设置 `idle_unload_ui_secs = 60` 并重启 DittoRs。后台进程继续监听剪贴板和快捷键。下次呼出时需要重新启动界面，会稍慢一些。尚有编辑草稿、贴图或排队待粘贴的内容时，界面会继续驻留。
+要在弹窗隐藏后释放渲染资源，在 `config.toml` 顶层设置 `idle_unload_ui_secs = 60` 并重启 DittoRs。后台进程继续监听剪贴板和快捷键。下次呼出时需要重建界面，可能明显变慢。[查看驻留与卸载的实测差异](docs/benchmarks/v0.11.0.md#desktop-and-binary-sizes)。尚有编辑草稿、贴图或排队待粘贴的内容时，界面会继续驻留。
 
 默认值 `0` 保留预加载弹窗。也可以用 `dittors --daemon` 仅为本次启动开启双进程模式，此时配置值为零则使用 60 秒超时。
 
@@ -215,6 +215,8 @@ CI 已完成 [Apple 芯片原生测试与 Intel 交叉编译](docs/ARCHITECTURE.
 
 在 **设置 → 数据 → 迁移历史** 中选择 CopyQ 导出文件、EcoPaste 或 ClipboardX 离线数据库，也可以导入 JSONL。请保留数据库旁的原始资源目录。[迁移指南](docs/MIGRATION.md) 列出了支持的版本和命令示例。
 
+短文本可以直接保存在 SQLite 中，较大载荷按内容去重并写入打包文件。迁移整份档案时，请使用[完整备份](#隐私与恢复)，单独复制 `history.db` 可能缺少图片等原始载荷。
+
 用 `dittors-cli.exe export-jsonl history.jsonl` 导出普通历史。请将 JSONL 和同名的 `.assets` 文件夹一起保存。两者均未加密，导出内容不包含保险库。
 
 ## 隐私与恢复
@@ -223,7 +225,7 @@ CI 已完成 [Apple 芯片原生测试与 Intel 交叉编译](docs/ARCHITECTURE.
 
 **普通历史、截图和备份中的普通内容均未加密。** 默认策略跳过实时文本中识别出的凭据。可切换到 `ephemeral` 在内存中限时暂存，或先创建保险库，再选择 `vault`。检测可能漏判。已有历史和导入记录仍保存在普通历史中。
 
-在 **设置 → 隐私** 中可查看并切换各类检测规则，添加区分大小写的关键词、Rust 正则表达式或白名单，用内存测试器查看命中原因。白名单会放行整段命中的文本，建议精确限定范围。请保留系统隐私标记保护，避免误存密码管理器中的内容。可选的跳过提示只显示规则类别。配置示例见 [Windows](docs/windows-config.example.toml)、[Linux](docs/linux-config.example.toml) 和 [macOS](docs/macos-config.example.toml)。
+在 **设置 → 隐私** 中可查看并切换各类检测规则。用虚构样本**测试已保存的规则**，再按需添加区分大小写的关键词、Rust 正则表达式或白名单。白名单会放行整段命中的文本，建议精确限定范围。请保留系统隐私标记保护，避免误存密码管理器中的内容。可选的跳过提示只显示规则类别。配置示例见 [Windows](docs/windows-config.example.toml)、[Linux](docs/linux-config.example.toml) 和 [macOS](docs/macos-config.example.toml)。
 
 在 **设置 → 数据** 卡片中直接填写限制，按 Enter 保存或点击撤销。保留条数和天数默认不限，启用后也会清理超限的导入记录。置顶和永不清理条目不占额度。载荷体积上限只影响新捕获。**隐私** 页可以忽略指定进程或无法识别的来源。若某次复制没有出现，可查看数据目录中的 `capture.log`。日志只记录跳过原因，不含剪贴板正文。
 
@@ -241,38 +243,21 @@ CI 已完成 [Apple 芯片原生测试与 Intel 交叉编译](docs/ARCHITECTURE.
 
 ## 剪贴板工具对比
 
-下表按各项目公开说明列出典型用法。点击项目名可查看原文。
+2026 年 12 月 26 日，在 Windows 11 x64 上分两轮测试，每轮使用全新的离线 Windows Sandbox。五款工具按表中顺序运行，各使用 9,000 条中英混合文本和 1,000 张合成 PNG。体积单位为 MiB，两轮完全一致。时间按**第一轮 / 第二轮**列出，单位为 ms。
 
-| 工具 | 平台 | 典型用法 |
-| --- | --- | --- |
-| DittoRs | Windows 10 22H2 / 11、Linux、macOS 13+ | 只读迁入 Ditto，顺序粘贴，独立加密保险库，Windows 和 macOS 支持离线 OCR |
-| [Ditto](https://github.com/sabrogden/Ditto#readme) | Windows | 在本地保存文本、图片、HTML 和自定义格式，粘回原窗口 |
-| [ClipboardX](https://github.com/GXSZone/ClipboardX#readme) | Windows、macOS、Linux | 只读迁入 Ditto，离线 OCR，账号保险库，顺序粘贴与 WebDAV 同步 |
-| [EcoPaste 2.1](https://github.com/ayangweb/EcoPaste/releases/tag/v2.1.0) | Windows 10/11、macOS 13+ | 分组搜索、富预览、按应用配置规则、备份恢复 |
-| [CopyQ](https://github.com/hluk/CopyQ#readme) | Windows、macOS、Linux | 在标签页中编辑条目，通过[脚本](https://copyq.readthedocs.io/en/stable/scripting-api.html)处理自定义格式 |
-| [Windows Win+V](https://support.microsoft.com/en-us/windows/apps/using-the-clipboard) | Windows 内置 | 最多 25 条文本、HTML 或位图，每条上限 4 MB，可固定和同步 |
+| 工具 | 下载 | 解压 | 万条历史 | 空库启动 | 带库重启 | 呼出 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| DittoRs v0.11.0 | 6.89 | 14.77 | 4.40 | 211.64 / 187.90 | 30.31 / 29.81 | 19.31 / 21.37 |
+| Ditto 3.25.113.0 | 4.88 | 12.95 | 4.43 | 109.40 / 95.40 | 33.91 / 15.77 | 119.95 / 104.01 |
+| CopyQ v17.0.0 | 23.97 | 64.10 | 0.78 | 1923.80 / 1554.48 | 1130.40 / 960.01 | 153.06 / 136.10 |
+| EcoPaste v2.3.0 | 14.10 | 26.37 | 4.76 | 1214.07 / 782.96 | 568.42 / 429.01 | 24.92 / 17.72 |
+| ClipboardX v0.8.24 | 15.97 | 42.47 | 7.11 | 626.76 / 608.59 | 44.67 / 39.74 | 2.91 / 3.49 |
 
-Windows 版可自定义 **42 项快捷键**，其中 4 项为全局操作，使用 `RegisterHotKey`，不安装 `WH_KEYBOARD_LL` 键盘钩子。
+启动和重启计到输入队列空闲。呼出从带库运行稳定后触发，计到窗口可见，CopyQ 包含命令行往返，其余四款使用快捷键。两轮空库检查中，DittoRs 都需要再次启动才显示窗口。另用空白测试窗口接收焦点时，首次按热键即成功。[呼出复测、进程树与原始数据](docs/BENCHMARKS.md)
 
-在 10 万条合成历史上，Ditto 图文混合导入从 v0.10.0 的 14.54 秒缩短到 v0.11.0 的 **11.70 秒**，数据目录从 104.99 MiB 减至 92.16 MiB。Linux CLI 的 33 组查询结果均一致。`ocr:编译` 全量计数从 50.14 ms 降至 0.91 ms，`中文` 全量计数从 0.85 ms 增至 1.01 ms。[测试口径、原始记录与百万条结果](docs/benchmarks/v0.11.0.md)
+DittoRs 空闲私有内存为 **48.85 / 48.75 MiB**，搜索并隐藏后为 **50.75 / 50.59 MiB**。CLI 搜索 `09999` 和 `剪贴` 的中位耗时分别为 **0.385 / 0.426 ms** 和 **0.198 / 0.186 ms**。每轮各预热一次、计时九次，不含进程启动和界面绘制。
 
-[Windows 11 快滚测试](docs/PERFORMANCE.md#rapid-scrolling)使用 10,000 条合成记录，连续发送 300 次滚动事件。按行和按像素滚动时，列表位置与请求位置的偏差 P95 均为 **0 px**。测试不含设备输入和屏幕显示延迟。
-
-### Windows 沙盒实测 · v0.6.1
-
-Windows 11 x64，Core i7-14700HX，32 GiB 内存。每款工具载入相同的 9,000 条中英文本和 1,000 张 PNG。DittoRs 为 12 月 24 日三次完整测试的中位数，其他工具沿用 12 月 23 日的单次测量。体积与进程树内存单位均为 MiB。
-
-| 版本 | 解压体积 | 数据目录 | 空闲私有字节 | 冷启动 ms | 万条重启 ms |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| DittoRs v0.6.1 候选版 | 28.58 | 3.28 | 49.30 | 496 | 40 |
-| Ditto 3.25.113.0 | 12.95 | 4.43 | 3.39 | 108 | 18 |
-| CopyQ v17.0.0 | 64.10 | 0.78 | 23.84 | 2,123 | 1,084 |
-| EcoPaste v2.1.0 | 26.23 | 4.76 | 103.71 | 677 | 383 |
-| ClipboardX v0.8.24 | 42.47 | 7.11 | 90.73 | 614 | 44 |
-
-启动计时到 Windows 报告输入空闲。DittoRs 隐藏主窗约在 1.22 秒就绪。工作集受系统回收影响，表中列出私有提交量。
-
-万条历史中，DittoRs 的 FTS5 检索中位数为 **0.539 ms**。另一次 10 万条命令行对照中，三项指定的应用、类型和别名查询比首轮优化快照快约 **4–24 倍**。[测试条件、样本与限制](docs/BENCHMARKS.md)
+在另一组 Linux 百万条记录测试中，v0.10.0 与 v0.11.0 的 33 项结果一致。`ocr:编译` 全量计数从 72.702 ms 降到 1.748 ms，`中文` 首页查询从 0.280 ms 增至 0.291 ms。[版本对比与复现步骤](docs/benchmarks/v0.11.0.md)
 
 ## 在 Linux 上构建
 

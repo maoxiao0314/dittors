@@ -1,6 +1,6 @@
 # Moving clipboard history
 
-Use **Settings → Data → Migrate history**, or run one of the commands below in PowerShell. Close the source application first. Preserve its directory layout, including external payloads. Work from a trusted offline copy and try a new destination first. Imported hotkeys, paths and custom clipboard formats may become active in the destination.
+To merge clips into ordinary history, use **Settings → Data → Migrate history** or one of the import commands below. To replace a profile, use [backup and restore](#upgrading-dittors). Close the source application first. Preserve its directory layout, including external payloads. Work from a trusted offline copy and try a new destination first. Imported hotkeys, paths and custom clipboard formats may become active in the destination.
 
 The examples use Windows PowerShell. On Linux or macOS, run `dittors-cli` with native paths and the same flags. The macOS disk image includes the CLI at `/Applications/DittoRs.app/Contents/MacOS/dittors-cli` after installation. Paths inside a clip still refer to the original filesystem.
 
@@ -14,11 +14,11 @@ The examples use Windows PowerShell. On Linux or macOS, run `dittors-cli` with n
 .\dittors-cli.exe --data-dir .\roundtrip stats
 ```
 
-All imports support `--limit N` and `--out DIR`. The limit counts inspected clips, including skipped ones. Without an output override the current profile is updated. Rerun against the **same unchanged input** to resume committed batches. Moving or editing an input can create a new source identity. Keep every input file unchanged during the run. A parse error stops the current import and preserves completed batches.
+All imports support `--limit N` and `--out DIR`. The limit counts inspected clips, including skipped ones. Groups are tracked separately. `--out` takes precedence over `--data-dir`. Without either option the CLI uses its active profile. Rerun against the **same unchanged input** to resume committed batches. Moving or editing an input can create a new source identity. Keep every input file unchanged during the run. Check `imported`, `existing`, `skipped` and `skipped_groups` separately. A damaged item may be skipped. A fatal source or destination error leaves earlier committed batches in place.
 
 ## Upgrading DittoRs
 
-Before opening a profile with a newer build, use the previous app's **Settings → Data** or its CLI to back up the profile. Keep a copy outside the profile. Use a separate empty destination for a trial restore.
+Before opening a profile with a newer build, use **Settings → Data → Backup and restore → Export backup** in the previous app or its CLI to back up the profile. Keep a copy outside the profile. Use a separate empty destination for a trial restore.
 
 ```sh
 # Use the old CLI for backup. Replace the paths with your profile and archive locations.
@@ -29,7 +29,9 @@ dittors-cli --data-dir ./trial-profile doctor
 dittors-cli --data-dir ./trial-profile stats
 ```
 
-v0.10.0 introduced schema version 2. v0.11.0 adds derived search flags and indexes to v2 on the first writable open. Short searches may rebuild the disposable index once. The first batch insert updates the built-in full-text trigger in the same transaction as its data. Allow time and disk space for this step on a large profile. Two writers serialize this work. Existing attachments are read in place. Existing loose blobs remain usable. New payloads can share files under `blobs/pack-*.dtp`. Let the app maintain these packs and `.short-terms-v2`. Copying only `history.db` loses attachments. For a downgrade, restore the pre-upgrade backup with the previous version into another empty profile. Never alternate older and newer writers on the same database.
+v0.11.0 keeps schema version 2 and adds derived search flags and indexes on the first writable open. An older `.short-terms-v2` can be rebuilt once to index short OCR terms separately. The first batch insert updates the built-in full-text trigger in the same transaction as its data. Allow time and disk space for this step on a large profile. Two writers serialize this work. Existing attachments are read in place. Existing loose blobs remain usable. New payloads can share files under `blobs/pack-*.dtp`. Let the app maintain these packs and `.short-terms-v2`. Copying only `history.db` loses attachments.
+
+**Restore backup** in the app switches to a separate restored profile on restart. The original remains on disk. The CLI restores into a new or empty directory. For a downgrade, restore the pre-upgrade backup with the previous version into another empty profile. Never alternate older and newer writers on the same database.
 
 When testing an upgrade from v0.10.0, compare the restored history with the source by clip ID, format and bytes. Matching item counts alone cannot detect two swapped attachments. The [paired check](benchmarks/v0.11.0.md#reproduce) does this with disposable archives.
 
@@ -42,7 +44,7 @@ The importer rejects a source that aliases a destination database, its journals,
 - [EcoPaste](https://github.com/EcoPasteHub/EcoPaste/blob/ee2ab3d1c99c43f84fb6eae6873c2c1f8f65b0f3/internal/database/schema.sql) expects the 1.1/2.x `clipboard_items` layout. Select the SQLite file and keep [original PNGs](https://github.com/EcoPasteHub/EcoPaste/blob/ee2ab3d1c99c43f84fb6eae6873c2c1f8f65b0f3/internal/storage/images.go) under `resources/clipboard-images/origin/xx/<digest>.png` beside the database or its `db` directory. Favorites map to protection from cleanup. Pins retain their pinned state.
 - [ClipboardX](https://github.com/GXSZone/ClipboardX/blob/8b349e303b0f433ae91538aa3c75f9184e0a9f0a/crates/cbx-storage/src/migrations.rs) accepts `history.db` schema versions 1–4. Keep `blobs/xx/<digest>.blob` beside it. The reader verifies raw and CXPZ payloads and prefers canonical formats. It maps favorites to protection and pin slots to sticky ordering.
 
-SQLite inputs open read-only and immutable. A pending WAL or rollback journal blocks import. Let the owning app close cleanly, without deleting sidecars. The two new SQLite readers skip unavailable, damaged, masked or unsupported rows and limit the resulting formats to 25 MiB per item. They never fetch remote assets or substitute thumbnails for missing originals. Unknown schemas return an error. Check the reported counts before retiring an old profile.
+SQLite inputs open read-only and immutable. A pending WAL or rollback journal blocks import. Let the owning app close cleanly, without deleting sidecars. The EcoPaste and ClipboardX readers skip unavailable, damaged, masked or unsupported rows and limit the resulting formats to 25 MiB per item. They never fetch remote assets or substitute thumbnails for missing originals. Unknown schemas return an error. Check the reported counts before retiring an old profile.
 
 ## JSONL v1
 

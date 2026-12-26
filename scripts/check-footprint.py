@@ -19,8 +19,7 @@ from contextlib import closing
 from pathlib import Path
 from statistics import median
 
-# The v0.9.0 Unicode rule tables affect the standalone Linux CLI. The Windows
-# GUI also ships the paused tray resources. See docs/PRINCIPAL_REVIEW.md for measured sizes.
+# These are per-executable ceilings. Measured sizes are in docs/benchmarks/v0.11.0.md.
 LIMITS_MIB = {"linux": (19.5, 5.35), "windows": (10.6, 4.5)}
 LIMIT_MS = 1.5
 

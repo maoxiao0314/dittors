@@ -7,9 +7,66 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from statistics import median
 from unittest.mock import patch
 
-from sandbox import Corpus
+from sandbox import Corpus, report
+
+
+class PublishedComparisonTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(__file__).resolve().parents[1]
+        self.guide = (self.root / "docs/BENCHMARKS.md").read_text(encoding="utf-8")
+        reports = [
+            p for p in (self.root / "docs/benchmarks").glob("windows-v*.json")
+            if f"(benchmarks/{p.name})" in self.guide
+        ]
+        self.assertEqual(len(reports), 1)
+        self.data = json.loads(reports[0].read_text(encoding="utf-8"))
+
+    def test_desktop_tables_match_both_guest_reports(self):
+        sizes, resources, queries = report.tables(self.data)
+        for row in sizes + resources + queries:
+            self.assertIn(row, self.guide)
+        for path in ("README.md", "README_zh.md"):
+            text = (self.root / path).read_text(encoding="utf-8")
+            for row in sizes:
+                self.assertIn(row, text)
+
+    def test_runs_with_different_inputs_cannot_be_paired(self):
+        repeat = self.data["repeat"]
+        for target, key, invalid in [
+            (repeat, "date", self.data["date"]),
+            (repeat, "processors", 0),
+            (repeat["rows"][1], "digest", "changed"),
+        ]:
+            with self.subTest(key=key), patch.dict(target, {key: invalid}):
+                with self.assertRaisesRegex(ValueError, "independent runs"):
+                    report.tables(self.data)
+
+    def test_activation_probe_uses_separate_visibility_and_trace_clocks(self):
+        for phase in ("input_idle", "settled", "reopen"):
+            trial = self.data["hotkey_probe"][phase]
+            visible = trial["visible_ms"]
+            raw = ", ".join(f"{t:.3f}" for t in visible)
+            selectable = median(trial["selectable_us"]) / 1000
+            frame = median(trial["frame_us"]) / 1000
+            self.assertIn(f"| {raw} | {median(visible):.3f} | {selectable:.3f} | {frame:.3f} |", self.guide)
+
+    def test_partial_or_invalid_guest_samples_cannot_be_published(self):
+        first = self.data["rows"][0]
+        for target, key, invalid in [
+            (first, "popup_ms", -1),
+            (first, "ready_ms", None),
+            (self.data["rows"][2], "imported", "9999"),
+            (first["after"], "visible", True),
+            (first["scan"], "images", 999),
+            (first, "cli_ms", [1] * 8),
+            (self.data, "rows", self.data["rows"][:-1]),
+        ]:
+            with self.subTest(key=key), patch.dict(target, {key: invalid}):
+                with self.assertRaises(ValueError):
+                    report.tables(self.data)
 
 
 class SandboxCorpusTest(unittest.TestCase):

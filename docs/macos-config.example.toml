@@ -2,11 +2,13 @@
 # Cmd = ⌘, Option = ⌥. Edit shortcuts in Settings or here.
 # Cmd 表示 ⌘，Option 表示 ⌥。未指定的操作沿用默认快捷键。
 language = "auto"
-# Keep the popup ready (0), or unload it after N hidden seconds. Restart to change modes.
-# 0 表示预加载。正数表示隐藏多少秒后卸载界面。切换模式后重启生效。
+# 0 keeps the UI resident (60 s idle timeout with --daemon). Restart to change modes.
+# Positive values unload the hidden UI after N idle seconds. Capture continues.
+# 0 表示界面常驻（使用 --daemon 时为空闲 60 秒）。切换模式后重启生效。
+# 正数表示界面隐藏并空闲多少秒后卸载。后台继续监听。
 idle_unload_ui_secs = 0
-# No network checks by default. Opt in for one automatic check per 24 hours.
-# 默认不联网检查更新。开启后，每 24 小时最多自动检查一次。
+# Settings > About > Check once a day. Manual checks work with this off.
+# 设置 > 关于 > 每天自动检查一次。默认关闭，仍可手动检查更新。
 check_for_updates = false
 
 [hotkeys]
@@ -19,6 +21,8 @@ copy = "Cmd+Enter"
 edit = "Cmd+E"
 settings = "Cmd+,"
 
+# Automatic paste requires Accessibility. Without it, paste manually with Cmd+V.
+# 自动粘贴需要辅助功能权限。未授权时请用 Cmd+V 手动粘贴。
 # [app_rules."com.apple.Terminal"]
 # keys = "Cmd+V"
 # delay_ms = 0
@@ -33,6 +37,8 @@ passwords = true
 tokens = true
 high_entropy = true
 notify_skips = false
+# Rules are plain text on disk. Use invented samples in Privacy > Test saved rules.
+# 规则以明文保存。请用虚构样本在“隐私 > 测试已保存的规则”中验证。
 # Case-sensitive. Max 32 rules per side (keyword + regex), 256 bytes per rule.
 # Exceptions allow the entire matching text, never another format or system flag.
 # 区分大小写，保护和白名单各限 32 条（关键词加正则），每条最多 256 字节。
