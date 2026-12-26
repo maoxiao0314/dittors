@@ -95,9 +95,20 @@ try {
     $login = [datetime]::UtcNow.AddMinutes(3)
     $deadline = [datetime]::UtcNow.AddMinutes(25)
     $last = ''
+    $checkGuest = $login
     while (!(Test-Path -LiteralPath "$outputDir\done")) {
         if (!$last -and [datetime]::UtcNow -gt $login) { throw 'No guest logon or guest script failed to load.' }
         if ([datetime]::UtcNow -gt $deadline) { throw 'Windows Sandbox benchmark timed out.' }
+        if ([datetime]::UtcNow -ge $checkGuest) {
+            Push-Location -LiteralPath "$env:windir\System32"
+            try { $guests = wsb.exe list --raw | ConvertFrom-Json }
+            finally { Pop-Location }
+            if (!$LASTEXITCODE -and $guests -and $id -notin $guests.WindowsSandboxEnvironments.Id) {
+                $started = $false
+                throw "Benchmark guest closed at '$last'. Discarding partial results."
+            }
+            $checkGuest = [datetime]::UtcNow.AddMinutes(1)
+        }
         Start-Sleep 2
         if (Test-Path -LiteralPath "$outputDir\status.txt") {
             $state = Get-Content -LiteralPath "$outputDir\status.txt" -Tail 1
@@ -111,15 +122,16 @@ try {
     [IO.File]::Copy($result.FullName, $reportPath, $false)
     $data = Get-Content -Raw -Encoding utf8 -LiteralPath $reportPath | ConvertFrom-Json
     if ($data.error) { throw $data.error }
-    $data.rows | Format-Table name,version,ready_ms,package_bytes,install_bytes,data_bytes,error
+    $data.rows | Format-Table name,version,cold_ms,ready_ms,popup_ms,package_bytes,install_bytes,data_bytes,error
     Write-Host "Report saved to $reportPath"
     if (!$data.blank.popup_visible -or $data.blank.error -or $data.blank.doctor_exit -ne 0) {
         throw "Clean start check failed. $($data.blank.error)"
     }
+    if ($data.rows.Count -ne $products.Count) { throw 'Incomplete product list in the guest report.' }
     foreach ($row in $data.rows) {
-        if ($row.error -or $row.action -ne 'typed and hidden' -or $row.idle.visible -or $row.after.visible) {
-            if ($profileRun) { throw "Incomplete profile. $($row.error) $($row.action)" }
-            Write-Warning "$($row.name) incomplete. Check the report before comparing measurements."
+        if ($row.error -or $row.action -ne 'typed and hidden' -or $row.idle.visible -or $row.after.visible -or
+            (!$profileRun -and $row.popup_ms -le 0)) {
+            throw "$($row.name) incomplete. $($row.error) $($row.action) See $reportPath"
         }
     }
     if ($InteractionTrials) {

@@ -21,7 +21,7 @@ function Invoke-Tool($File, [string[]]$Parameters) {
     try { $output = & $File @Parameters 2> C:\tool-error.txt | Out-String }
     finally { Pop-Location }
     $ErrorActionPreference = 'Stop'
-    if ($LASTEXITCODE) { throw "$(Split-Path $File -Leaf) $LASTEXITCODE $(Get-Content C:\tool-error.txt -First 6)" }
+    if ($LASTEXITCODE) { throw "$(Split-Path $File -Leaf) $($Parameters[0]) $LASTEXITCODE $(Get-Content C:\tool-error.txt -First 6)" }
     ([string]$output).Trim()
 }
 function Start-Tool($File, $First, $InteractionTrace) {
@@ -94,16 +94,24 @@ function Measure-Idle($Process) {
     $b.visible = [Desktop]::Visible($Process.Id)
     $b
 }
-function Show-History($Name, $Process) {
-    switch ($Name) {
-        'CopyQ' { Invoke-Tool $Process.Path @('show','Benchmark') | Out-Null }
-        'ClipboardX' { [Desktop]::Press(86,18) }
-        'EcoPaste' { [Desktop]::Press(67,18) }
-        default { [Desktop]::Press(192,17) }
+function Show-History($Name, $Process, $Row) {
+    if ($Name -eq 'CopyQ') {
+        # The supported tab action is a CLI call. Its dispatch time is included.
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        Invoke-Tool $Process.Path @('show','Benchmark') | Out-Null
+        if ($Row) { $Row.popup_ms = [Desktop]::WaitVisible($Process.Id, $clock) }
+        return
     }
+    $key, $modifier = switch ($Name) {
+        'ClipboardX' { 86,18 }
+        'EcoPaste' { 67,18 }
+        default { 192,17 }
+    }
+    if ($Row) { $Row.popup_ms = [Desktop]::OpenHistory($Process.Id, $key, $modifier) }
+    else { [Desktop]::Press($key, $modifier) }
 }
-function Test-History($Name, $Process) {
-    if (![Desktop]::Visible($Process.Id)) { Show-History $Name $Process }
+function Test-History($Name, $Process, $Row) {
+    if (![Desktop]::Visible($Process.Id)) { Show-History $Name $Process $Row }
     for ($i=0; $i -lt 40 -and ![Desktop]::Active($Process.Id); $i++) { Start-Sleep -Milliseconds 100 }
     if (![Desktop]::Active($Process.Id)) {
         [Desktop]::Focus($Process.Id)
@@ -236,9 +244,9 @@ function Test-Product($Product, $Row) {
     if ($name -eq 'CopyQ') {
         $data = "$dir\config"
         $before = Get-Bytes $data
-        # A fresh remote desktop otherwise blocks CopyQ on its one-time warning.
+        # Apply the tab limit before import, alongside the first-run remote desktop acknowledgement.
         New-Item -ItemType Directory "$data\copyq" -Force | Out-Null
-        Set-Content -Path "$data\copyq\copyq.ini" -Encoding Ascii -Value '[Options]','screen_capture_warning_acknowledged=true'
+        Set-Content -Path "$data\copyq\copyq.ini" -Encoding Ascii -Value '[Options]','screen_capture_warning_acknowledged=true','maxitems=15000'
     }
     Write-Status "$name initialize"
     $p = $null
@@ -251,7 +259,7 @@ function Test-Product($Product, $Row) {
             Start-Sleep 5
             if ($p.HasExited) { throw "Initialization exit $($p.ExitCode)" }
             if ($name -eq 'CopyQ') {
-                Invoke-Tool $exe @('config','maxitems','15000') | Out-Null
+                Write-Status 'CopyQ importing Benchmark tab'
                 Invoke-Tool $exe @('importData','C:/Corpus/sample.cpq') | Out-Null
                 $row.imported = Invoke-Tool $exe @('tab','Benchmark','size')
                 if ($row.imported -ne '10000') { throw "Imported $($row.imported) CopyQ items" }
@@ -284,7 +292,7 @@ function Test-Product($Product, $Row) {
             $row.first_hotkey_ms = [Desktop]::OpenHistory($p.Id)
             if ($row.first_hotkey_ms -lt 0) { throw 'Populated hotkey timeout' }
         }
-        $row.action = Test-History $name $p
+        $row.action = Test-History $name $p $row
         Write-Status "$name $($row.action)"
         if ($row.action -eq 'still visible') {
             Show-History $name $p
@@ -340,8 +348,6 @@ print(JSON.stringify({images:images, samples_ms:times}))
                 if ($result -notmatch 'returned=1 elapsed_ms=([0-9.]+)') { throw "Unexpected search result $result" }
                 if ($_ -gt 1) { [double]$Matches[1] }
             })
-        }
-        if ($plan.profile) {
             $short = -join [char[]](0x526a,0x8d34)
             $row.like_ms = @(1..10 | ForEach-Object {
                 $result = Invoke-Tool $cli @('--data-dir',$data,'search',$short)

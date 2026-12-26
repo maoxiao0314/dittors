@@ -119,11 +119,11 @@ function Measure-DittoRs([string]$Work) {
     $app = "$Work\dittors.exe"
     $cli = "$Work\dittors-cli.exe"
     Copy-Item -LiteralPath "$bin\dittors.exe","$bin\dittors-cli.exe" -Destination $Work
-    $files = @('dittors.exe','dittors-cli.exe','LICENSE','CHANGELOG.md','README.md','README_zh.md',
-               'docs\windows-config.example.toml','assets\screenshots\demo.gif',
-               'assets\screenshots\quick-paste-dark.png','assets\screenshots\quick-paste-light.png',
-               'assets\screenshots\quick-paste-en-dark.png','assets\screenshots\quick-paste-en-light.png')
-    $payload = Get-Item -LiteralPath ($files | ForEach-Object { Join-Path $bin $_ }) -ErrorAction Ignore
+    $files = @('dittors.exe','dittors-cli.exe')
+    if (Test-Path -LiteralPath "$bin\portable.flag") {
+        $files += 'LICENSE','CHANGELOG.md','README.md','README_zh.md','docs\windows-config.example.toml','portable.flag'
+    }
+    $payload = Get-Item -LiteralPath ($files | ForEach-Object { Join-Path $bin $_ })
     $size = ($payload | Measure-Object -Sum Length).Sum
     @'
 language = "en"
@@ -200,7 +200,7 @@ queue = "Ctrl+Shift+Alt+F23"
         working_set = $ws; private_bytes = $private; data_bytes = Get-ToolFolderBytes $data.FullName
         popup_trials = if ($BaselineBinDir) { @($trials) } else { $null }
         search_ms = $gui; cli_ms = $median; cli_samples_ms = @($times)
-        method = "WaitForInputIdle, main PID, $($payload.Count) distribution files, CLI internal median"
+        method = "WaitForInputIdle, main PID, $($payload.Count) files, CLI internal median"
     }
 }
 
