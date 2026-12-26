@@ -616,6 +616,8 @@ class PackageTest(unittest.TestCase):
             (release / "history.db").touch()
             (root / "assets/screenshots").mkdir(parents=True)
             (root / "assets/screenshots/private.png").touch()
+            for asset in package.MSI_ASSETS:
+                shutil.copyfile(ROOT / "assets" / asset, root / "assets" / asset)
 
             command = [sys.executable, str(script), "--zip-only", "--tag"]
             mismatch = subprocess.run([*command, f"{tag}-mismatch"], capture_output=True)
@@ -625,8 +627,8 @@ class PackageTest(unittest.TestCase):
             self.assertFalse(dist.exists())
 
             subprocess.run([*command, tag], stdout=subprocess.PIPE, check=True)
-            package = dist / f"dittors-{tag}-x86_64-pc-windows-msvc.zip"
-            with ZipFile(package) as archive:
+            zip_path = dist / f"dittors-{tag}-x86_64-pc-windows-msvc.zip"
+            with ZipFile(zip_path) as archive:
                 self.assertCountEqual(
                     archive.namelist(),
                     [f"DittoRs/{name}" for name in [*files, "portable.flag"]],
@@ -635,12 +637,12 @@ class PackageTest(unittest.TestCase):
                     expected = (release / name).read_bytes() if name.endswith(".exe") else name.encode()
                     self.assertEqual(archive.read(f"DittoRs/{name}"), expected)
                 self.assertEqual(archive.read("DittoRs/portable.flag"), b"")
-            digest = hashlib.sha256(package.read_bytes()).hexdigest()
+            digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
             self.assertEqual(
                 (dist / "SHA256SUMS.txt").read_bytes(),
-                f"{digest}  {package.name}\n".encode(),
+                f"{digest}  {zip_path.name}\n".encode(),
             )
-            sidecar = dist / f"{package.name}.sha256"
+            sidecar = dist / f"{zip_path.name}.sha256"
             self.assertEqual(sidecar.read_bytes(), (dist / "SHA256SUMS.txt").read_bytes())
 
             alternate = root / "custom output"
@@ -653,16 +655,14 @@ class PackageTest(unittest.TestCase):
                 stdout=subprocess.PIPE,
                 check=True,
             )
-            self.assertEqual(hashlib.sha256(package.read_bytes()).hexdigest(), digest)
-            with ZipFile(other / package.name) as archive:
+            self.assertEqual(hashlib.sha256(zip_path.read_bytes()).hexdigest(), digest)
+            with ZipFile(other / zip_path.name) as archive:
                 for exe in ("dittors.exe", "dittors-cli.exe"):
                     self.assertEqual(archive.read(f"DittoRs/{exe}"), pe(0x8664) + b"custom")
 
             if os.environ.get("WIX") or shutil.which("candle.exe"):
                 for name in ("dittors.wxs", "dittors.wxl"):
                     shutil.copyfile(ROOT / "scripts" / name, script.with_name(name))
-                for asset in package.MSI_ASSETS:
-                    shutil.copyfile(ROOT / "assets" / asset, root / "assets" / asset)
                 subprocess.run([sys.executable, str(script)], check=True)
                 msi = dist / f"DittoRs-{version}-windows-x64.msi"
                 with msi.open("rb") as installer:
