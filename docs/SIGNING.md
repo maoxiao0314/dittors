@@ -2,7 +2,7 @@
 
 Download the package and `SHA256SUMS.txt` from the same [v0.11.1 release](https://github.com/maoxiao0314/DittoRs/releases/tag/v0.11.1). The [release workflow](../.github/workflows/release.yml) attests all eight packages, their individual checksum files and the combined list. Windows installers and executables have no Authenticode signature. The macOS app is signed ad hoc and has no Apple notarization.
 
-Use the GitHub CLI to check both files. The commands constrain the repository, workflow and source tag. To pin the exact v0.11.1 commit as well, add `--source-digest 7babf768603b0367ef952668821f5c922661c0d8` to each verification. Change the filename and tag to match your download. If the hash differs or verification fails, do not run the download.
+Use the GitHub CLI to check both files. The commands constrain the repository, workflow and source tag. To also pin the source commit, run `git rev-parse 'v0.11.1^{commit}'` in a trusted checkout with the release tag. Pass that full commit ID to each verification with `--source-digest`. The annotated tag object has a different ID. Change the filename and tag to match your download. If the hash differs or verification fails, do not run the download.
 
 ## Linux
 
