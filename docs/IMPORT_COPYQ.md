@@ -9,7 +9,7 @@ In **Settings → Data → Migrate history**, choose **CopyQ file…** or **Copy
 .\dittors-cli.exe import-copyq .\tabs.cpq --out .\preview
 ```
 
-The first command inspects up to 100 items. Keep the input unchanged for the second command. Check `existing`, `imported` and `skipped` in the report. The [reader](../crates/clip-migrate/src/copyq.rs) assigns descending timestamps from import time to preserve newest-first order. Original copy dates cannot be inferred from these timestamps.
+The first command inspects up to 100 items. Keep the input unchanged for the second command. Check `existing`, `imported` and `skipped` in the report. The [reader](../crates/clip-migrate/src/copyq.rs) assigns descending timestamps starting at the latest modification time among the selected files. Sampling and resuming an unchanged export preserves the same newest-first order as a full import. Original copy dates cannot be inferred from these timestamps.
 
 - The reader accepts unencrypted CopyQ v1–v4 archives, including compressed items. It flattens tabs into ordinary history, maps UTF-8 text, HTML, RTF, PNG, notes and owner titles, and keeps other public MIME payloads under their format names. It never runs imported commands or applies preferences.
 - For a folder, select a directory containing **only exports**. The reader visits regular files in name order without recursion, including plain `*_tab_*.dat` streams, `.cpq`, `.json`, `.jsonl` and `.txt`. Use a tab export for a live profile, encrypted data or tabs that keep attachments in separate files.

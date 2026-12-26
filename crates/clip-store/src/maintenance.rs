@@ -105,9 +105,7 @@ impl Store {
                     &item,
                     rusqlite::types::ValueRef::Blob(digest.as_bytes()),
                     bytes,
-                    self.privacy
-                        .detect(&item.preview_text)
-                        .map(|_| String::new()),
+                    crate::index::IndexedText::inline(&item, &self.privacy),
                 )?
             } else {
                 tx.execute("DELETE FROM clip_formats WHERE clip_id=?", [id])?;
@@ -142,7 +140,7 @@ impl Store {
                     params![
                         blob::content_hash(&pending).to_hex().as_str(),
                         item.preview_text,
-                        super::index_text(&item, &self.privacy),
+                        super::index_text(&item, &self.privacy).text,
                         pending.iter().map(|f| f.raw_size as i64).sum::<i64>(),
                         flags,
                         id

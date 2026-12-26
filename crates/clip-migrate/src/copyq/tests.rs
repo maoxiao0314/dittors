@@ -27,7 +27,7 @@ fn record(dst: &mut Vec<u8>, fields: &[(&str, bool, &[u8])]) {
 
 fn decode(path: &Path) -> Result<Vec<Option<ClipItem>>> {
     let mut items = Vec::new();
-    read(&files(path)?, &mut |i| {
+    read(&files(path)?, 100, &mut |i| {
         items.push(i);
         Ok(true)
     })?;
@@ -123,7 +123,7 @@ fn legacy_qcompress_and_directory_streaming_respect_stop() {
     assert_eq!(rows[3].as_ref().unwrap().note, "notes");
     assert_eq!(rows[8].as_ref().unwrap().preview_text, "line 2");
     let mut count = 0;
-    read(&files(dir.path()).unwrap(), &mut |_| {
+    read(&files(dir.path()).unwrap(), 100, &mut |_| {
         count += 1;
         Ok(false)
     })

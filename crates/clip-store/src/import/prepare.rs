@@ -31,7 +31,16 @@ impl ImportStager<'_> {
         item: clip_core::model::ClipItem,
         formats: Vec<StagedFormat>,
     ) -> Result<super::PreparedClip> {
-        super::PreparedClip::new(self.0, item, formats)
+        self.clip_with_rules(item, formats, clip_core::policy::PrivacyRules::standard())
+    }
+
+    pub fn clip_with_rules(
+        &self,
+        item: clip_core::model::ClipItem,
+        formats: Vec<StagedFormat>,
+        rules: &clip_core::policy::PrivacyRules,
+    ) -> Result<super::PreparedClip> {
+        super::PreparedClip::new(self.0, item, formats, rules)
     }
 
     pub fn stage(

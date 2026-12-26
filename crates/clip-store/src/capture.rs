@@ -327,9 +327,7 @@ impl Store {
                     item,
                     rusqlite::types::ValueRef::Blob(exact.as_bytes()),
                     bytes,
-                    self.privacy
-                        .detect(&item.preview_text)
-                        .map(|_| String::new()),
+                    crate::index::IndexedText::inline(item, &self.privacy),
                 )?,
                 item.created_at_ms,
             )
@@ -473,7 +471,12 @@ fn refresh(
     }
     let hash = blob::hash_parts(parts.iter().map(|(name, hash)| (name.as_str(), hash)));
     let preview = truncate_preview(&item.preview_text);
-    let flags = crate::clip_flags(merged.primary_kind, preview);
+    let index = super::index_text(item, privacy);
+    let flags = if merged.primary_kind.is_text() {
+        index.flags
+    } else {
+        0
+    };
     db.execute(
         "UPDATE clips SET content_hash=?,total_bytes=?,primary_kind=?,preview_text=?,file_paths=?,
         source_app=coalesce(?,case when ?11 then source_app end),
@@ -495,7 +498,7 @@ fn refresh(
             item.last_used_at_ms,
             id,
             staged,
-            super::index_text(item, privacy),
+            index.text,
             item.image_width,
             item.image_height,
             flags

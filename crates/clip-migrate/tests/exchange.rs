@@ -170,7 +170,7 @@ fn jsonl_skips_tampering_traversal_inconsistent_format_ids_and_credentials() -> 
             None,
             |_| {}
         ),
-        Err(ImportError::Schema(_))
+        Err(ImportError::JsonlVersion(1))
     ));
     Ok(())
 }
@@ -356,7 +356,7 @@ fn jsonl_v2_unknown_fields_fail_with_schema_and_format_only_normalizes_kind() ->
             None,
             |_| {}
         ),
-        Err(ImportError::Schema(_))
+        Err(ImportError::JsonlVersion(1))
     ));
 
     let archive = tmp.path().join("img.jsonl");
@@ -436,5 +436,120 @@ fn ditto_jsonl_round_trip_preserves_repeated_names_and_epoch_timestamps() -> Tes
     let restored = Store::open(&second)?.load(1)?;
     assert_eq!((restored.created_at_ms, restored.last_used_at_ms), (0, 0));
     assert!(restored.formats == Store::open(&first)?.formats(1)?);
+    Ok(())
+}
+
+#[test]
+fn text_shorthand_distinguishes_epoch_and_missing_times_and_ignores_clip_ids() -> Test {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("times.jsonl");
+    fs::write(
+        &path,
+        r#"{"id":0,"text":"first","item":{"created_at_ms":0,"last_used_at_ms":123000}}
+{"id":-7,"text":"second","item":{"created_at_ms":1000,"last_used_at_ms":0}}
+{"id":"external","text":"third","item":{"created_at_ms":0}}
+{"text":"fourth","item":{"last_used_at_ms":0}}
+{"text":"fifth","item":{"created_at_ms":1000}}
+"#,
+    )?;
+    let out = tmp.path().join("out");
+    let p = import(ImportKind::Jsonl, &path, &out, None, |_| {})?;
+    assert_eq!((p.imported, p.skipped), (5, 0));
+    let store = Store::open(&out)?;
+    for (id, created, used) in [(1, 0, 123000), (2, 1000, 0), (3, 0, 0), (5, 1000, 1000)] {
+        let clip = store.load(id)?;
+        assert_eq!((clip.created_at_ms, clip.last_used_at_ms), (created, used));
+    }
+    let fourth = store.load(4)?;
+    assert!(fourth.created_at_ms > 0);
+    assert_eq!(fourth.last_used_at_ms, 0);
+    let p = import(ImportKind::Jsonl, &path, &out, None, |_| {})?;
+    assert_eq!(p.existing, 5);
+    let archive = tmp.path().join("roundtrip.jsonl");
+    export_jsonl(&out, &archive)?;
+    let roundtrip = tmp.path().join("roundtrip");
+    import(ImportKind::Jsonl, &archive, &roundtrip, None, |_| {})?;
+    let restored = Store::open(roundtrip)?;
+    for id in 1..=5 {
+        let item = store.load(id)?;
+        let restored = restored.load(id)?;
+        assert_eq!(
+            (item.preview_text, item.created_at_ms, item.last_used_at_ms),
+            (
+                restored.preview_text,
+                restored.created_at_ms,
+                restored.last_used_at_ms
+            )
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn copyq_sampling_then_resume_preserves_newest_first_order() -> Test {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("tabs.json");
+    fs::write(&path, r#"["newest","middle","oldest"]"#)?;
+    let sampled_at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&path)?
+        .set_modified(sampled_at)?;
+    let sample = tmp.path().join("sample");
+    let direct = tmp.path().join("direct");
+    import(ImportKind::CopyQ, &path, &sample, Some(1), |_| {})?;
+    let result = import(ImportKind::CopyQ, &path, &sample, None, |_| {})?;
+    assert_eq!((result.imported, result.existing), (2, 1));
+    import(ImportKind::CopyQ, &path, &direct, None, |_| {})?;
+    let order = |dir| -> Result<Vec<_>, Box<dyn Error>> {
+        let store = Store::open(dir)?;
+        let hits = store.reader()?.search(&Query::parse("")?, 10)?.hits;
+        Ok(hits
+            .into_iter()
+            .map(|hit| {
+                (
+                    hit.preview_text,
+                    store.load(hit.id).unwrap().last_used_at_ms,
+                )
+            })
+            .collect())
+    };
+    let resumed = order(sample)?;
+    assert_eq!(
+        resumed.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>(),
+        ["newest", "middle", "oldest"]
+    );
+    assert_eq!(resumed[0].1, 1_700_000_000_000);
+    assert_eq!(resumed, order(direct)?);
+    Ok(())
+}
+
+#[test]
+fn app_import_filters_custom_rules_and_indexes_explicitly_allowed_text() -> Test {
+    use clip_core::policy::{PrivacyRules, PrivacySettings};
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("tabs.txt");
+    let allowed = "password=Synthetic-Allowed931";
+    fs::write(
+        &path,
+        format!("internal only\n{allowed}\npassword=Synthetic-Blocked921\n"),
+    )?;
+    let mut store = Store::open(tmp.path().join("out"))?;
+    store.set_privacy_rules(
+        PrivacyRules::compile(PrivacySettings {
+            keywords: vec!["internal only".into()],
+            allow_keywords: vec!["Synthetic-Allowed".into()],
+            ..Default::default()
+        })
+        .unwrap(),
+    );
+    let result = import_into(ImportKind::CopyQ, &path, &mut store, None, |_, _| true)?;
+    assert_eq!((result.imported, result.skipped), (1, 2));
+    let hits = store
+        .reader()?
+        .search(&Query::parse("Allowed931")?, 10)?
+        .hits;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].preview_text, allowed);
     Ok(())
 }

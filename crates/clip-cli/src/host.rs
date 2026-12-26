@@ -1,7 +1,6 @@
 use std::{
     error::Error,
-    fs,
-    io::{self, ErrorKind, Read, Write},
+    io::{self, Write},
     num::NonZeroU32,
     path::{Path, PathBuf},
     sync::mpsc::RecvTimeoutError,
@@ -38,21 +37,7 @@ pub struct Options {
 
 impl Options {
     pub fn load(self, dir: &Path) -> Result<Config, Box<dyn Error>> {
-        const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
-        let optional = self.config.is_none();
-        let path = self.config.unwrap_or_else(|| dir.join("config.toml"));
-        let mut config = match fs::File::open(&path) {
-            Ok(file) => {
-                let mut text = String::new();
-                file.take(MAX_CONFIG_BYTES + 1).read_to_string(&mut text)?;
-                if text.len() as u64 > MAX_CONFIG_BYTES {
-                    return Err(format!("{}: config exceeds 4 MiB", path.display()).into());
-                }
-                Config::parse(&text)?
-            }
-            Err(e) if optional && e.kind() == ErrorKind::NotFound => Config::default(),
-            Err(e) => return Err(format!("{}: {e}", path.display()).into()),
-        };
+        let mut config = crate::load_config(dir, self.config.as_deref())?;
         if let Some(hotkey) = self.hotkey {
             config.with_hotkey_override(hotkey)?;
         }

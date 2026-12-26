@@ -8,8 +8,8 @@ mod intake;
 mod pipeline;
 mod source;
 
-pub use exchange::export_jsonl;
-pub use intake::{ImportKind, import, import_into, import_into_scheduled};
+pub use exchange::{export_jsonl, export_jsonl_with_rules};
+pub use intake::{ImportKind, import, import_into, import_into_scheduled, import_with_rules};
 
 use std::{
     io::{self, Read},
@@ -67,6 +67,10 @@ pub enum ImportError {
     Schema(&'static str),
     #[error("{}", i18n::payload())]
     InvalidPayload,
+    #[error("{} {}", i18n::jsonl_version(), .0)]
+    JsonlVersion(i64),
+    #[error("{}", i18n::missing_assets())]
+    MissingAssets,
     #[error("{}: {}", i18n::file(), .0)]
     File(#[from] io::Error),
     #[error("{}: {}", i18n::sqlite(), .0)]

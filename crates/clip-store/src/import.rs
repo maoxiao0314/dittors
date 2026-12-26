@@ -189,11 +189,27 @@ impl ImportBatch<'_> {
         if formats.is_empty() {
             return Err(StoreError::InvalidClip);
         }
-        self.insert_prepared(row, PreparedClip::new(&self.root, item, formats)?)
+        self.insert_prepared(
+            row,
+            PreparedClip::new(
+                &self.root,
+                item,
+                formats,
+                clip_core::policy::PrivacyRules::standard(),
+            )?,
+        )
     }
 
     pub fn item(&self, row: SourceRow, item: ClipItem) -> Result<ImportBytes> {
-        self.insert_prepared(row, PreparedClip::new(&self.root, item, Vec::new())?)
+        self.insert_prepared(
+            row,
+            PreparedClip::new(
+                &self.root,
+                item,
+                Vec::new(),
+                clip_core::policy::PrivacyRules::standard(),
+            )?,
+        )
     }
 
     pub fn commit_group(&self, row: SourceRow, group: &GroupNode, created: i64) -> Result<()> {
@@ -280,12 +296,17 @@ pub struct PreparedClip {
     item: ClipItem,
     formats: Vec<StagedFormat>,
     digest: blake3::Hash,
-    index_text: Option<String>,
+    index_text: index::IndexedText,
     bytes: usize,
 }
 
 impl PreparedClip {
-    fn new(root: &Path, mut item: ClipItem, mut formats: Vec<StagedFormat>) -> Result<Self> {
+    fn new(
+        root: &Path,
+        mut item: ClipItem,
+        mut formats: Vec<StagedFormat>,
+        rules: &clip_core::policy::PrivacyRules,
+    ) -> Result<Self> {
         // Preserve non-canonical text and any additional representations in CAS.
         if formats.is_empty()
             && item.primary_kind == FormatKind::Text
@@ -295,8 +316,7 @@ impl PreparedClip {
         {
             let bytes = f.data.len();
             let digest = crate::unicode_digest(f);
-            let index_text =
-                clip_core::policy::detect_sensitive(&item.preview_text).map(|_| String::new());
+            let index_text = index::IndexedText::inline(&item, rules);
             item.formats.clear();
             return Ok(Self {
                 item,
@@ -306,7 +326,7 @@ impl PreparedClip {
                 bytes,
             });
         }
-        let index_text = index::staged(&item, &formats)?;
+        let index_text = index::staged(&item, &formats, rules)?;
         if formats.is_empty() {
             formats = item
                 .formats
@@ -334,7 +354,7 @@ impl PreparedClip {
             .saturating_add(self.item.preview_text.len())
             .saturating_add(self.item.note.len())
             .saturating_add(self.item.quick_paste_key.as_ref().map_or(0, String::len))
-            .saturating_add(self.index_text.as_ref().map_or(0, String::len))
+            .saturating_add(self.index_text.text.as_ref().map_or(0, String::len))
     }
 
     pub fn format_count(&self) -> usize {

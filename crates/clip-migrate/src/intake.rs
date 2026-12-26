@@ -8,7 +8,7 @@ use std::{
 
 use clip_core::{
     model::{ClipItem, GroupNode},
-    policy::{HISTORY_FORMAT, detect_sensitive, excludes_capture},
+    policy::{HISTORY_FORMAT, PrivacyRules, excludes_capture},
     privacy::{self, SensitivePolicy},
 };
 use clip_store::{Store, import::SourceRow};
@@ -25,19 +25,16 @@ pub(crate) fn file_identity_with_name(
     hash: &mut blake3::Hasher,
     path: &Path,
     name: &[u8],
-) -> Result<()> {
+) -> Result<i64> {
     let meta = fs::metadata(path)?;
     hash.update(name);
     hash.update(&meta.len().to_le_bytes());
-    hash.update(
-        &meta
-            .modified()?
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-            .to_le_bytes(),
-    );
-    Ok(())
+    let modified = meta
+        .modified()?
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    hash.update(&modified.as_nanos().to_le_bytes());
+    Ok(i64::try_from(modified.as_millis()).unwrap_or(i64::MAX))
 }
 
 pub(crate) fn valid_format_name(name: &str) -> bool {
@@ -79,10 +76,28 @@ pub fn import(
     path: &Path,
     output: &Path,
     limit: Option<usize>,
+    progress: impl FnMut(&Progress),
+) -> Result<Progress> {
+    import_with_rules(
+        kind,
+        path,
+        output,
+        limit,
+        PrivacyRules::standard(),
+        progress,
+    )
+}
+
+pub fn import_with_rules(
+    kind: ImportKind,
+    path: &Path,
+    output: &Path,
+    limit: Option<usize>,
+    rules: &PrivacyRules,
     mut progress: impl FnMut(&Progress),
 ) -> Result<Progress> {
     // Check source aliases, journals and schema before creating a destination.
-    let input = Opened::open(kind, path, output)?;
+    let input = Opened::open(kind, path, output, rules)?;
     pipeline::stream(
         move |_| Ok(input),
         &mut Store::open(output)?,
@@ -119,8 +134,9 @@ pub fn import_into_scheduled(
     limit: Option<usize>,
     checkpoint: impl FnMut(Option<&Progress>, &mut Store) -> bool,
 ) -> Result<Progress> {
+    let rules = store.privacy_rules().clone();
     pipeline::stream(
-        |dir| Opened::open(kind, path, dir),
+        move |dir| Opened::open(kind, path, dir, &rules),
         store,
         limit,
         checkpoint,
@@ -133,11 +149,11 @@ pub(super) enum Opened {
 }
 
 impl Opened {
-    fn open(kind: ImportKind, path: &Path, output: &Path) -> Result<Self> {
+    fn open(kind: ImportKind, path: &Path, output: &Path, rules: &PrivacyRules) -> Result<Self> {
         if kind == ImportKind::Ditto {
             return Ok(Self::Ditto(Box::new(source::Source::open(path, output)?)));
         }
-        Ok(Self::Other(Input::open(kind, path, output)?))
+        Ok(Self::Other(Input::open(kind, path, output, rules)?))
     }
 
     pub(super) fn interrupt(&self) -> Option<rusqlite::InterruptHandle> {
@@ -160,7 +176,7 @@ pub(super) enum Record {
 
 enum SourceData {
     Sqlite(rusqlite::Connection),
-    CopyQ(Vec<std::path::PathBuf>),
+    CopyQ(Vec<std::path::PathBuf>, i64),
     Jsonl,
 }
 
@@ -169,10 +185,12 @@ pub(super) struct Input {
     kind: ImportKind,
     data: SourceData,
     key: String,
+    pub(super) rules: PrivacyRules,
+    pub(super) missing_assets: bool,
 }
 
 impl Input {
-    fn open(kind: ImportKind, path: &Path, output: &Path) -> Result<Self> {
+    fn open(kind: ImportKind, path: &Path, output: &Path, rules: &PrivacyRules) -> Result<Self> {
         let canonical = path.canonicalize()?;
         let (data, key) = if matches!(kind, ImportKind::EcoPaste | ImportKind::ClipboardX) {
             let (db, key) = source::snapshot(&canonical, output)?;
@@ -184,10 +202,12 @@ impl Input {
             let data = if kind == ImportKind::CopyQ {
                 let files = copyq::files(&canonical)?;
                 source::check_destination(files.iter().map(|p| p.as_path()), output)?;
+                // The same metadata defines both source identity and newest-first ordering.
+                let mut latest_ms = 0;
                 for file in &files {
-                    identify(file)?;
+                    latest_ms = latest_ms.max(identify(file)?);
                 }
-                SourceData::CopyQ(files)
+                SourceData::CopyQ(files, latest_ms)
             } else {
                 source::check_destination([canonical.as_path()], output)?;
                 if !canonical.is_file() {
@@ -203,6 +223,8 @@ impl Input {
             kind,
             data,
             key: format!("{kind:?}:{key}"),
+            rules: rules.clone(),
+            missing_assets: false,
         })
     }
 }
@@ -274,9 +296,11 @@ impl HistorySource for Input {
             emit(item.map_or(Record::Skipped, |v| Record::Clip(id, Box::new(v))))
         };
         match &self.data {
-            SourceData::Jsonl => exchange::read(&self.path, &mut emit)?,
+            SourceData::Jsonl => {
+                self.missing_assets = exchange::read(&self.path, &self.rules, &mut emit)?
+            }
             SourceData::Sqlite(db) => foreign::read(db, &self.path, self.kind, &mut push)?,
-            SourceData::CopyQ(files) => copyq::read(files, &mut push)?,
+            SourceData::CopyQ(files, latest_ms) => copyq::read(files, *latest_ms, &mut push)?,
         }
         page.link |= groups_pending;
         if !page.is_empty() || page.link {
@@ -299,12 +323,12 @@ pub(super) fn metadata(item: &ClipItem) -> impl Iterator<Item = &str> {
     .chain(item.file_paths.iter().map(String::as_str))
 }
 
-pub(super) fn ordinary(mut item: Box<ClipItem>) -> Option<Box<ClipItem>> {
-    if metadata(&item).any(|s| detect_sensitive(s).is_some())
+pub(super) fn ordinary(mut item: Box<ClipItem>, rules: &PrivacyRules) -> Option<Box<ClipItem>> {
+    if metadata(&item).any(|s| rules.detect(s).is_some())
         || item.formats.is_empty()
         || item.formats.iter().any(|f| {
             !valid_format_name(&f.name)
-                || detect_sensitive(&f.name).is_some()
+                || rules.detect(&f.name).is_some()
                 || excludes_capture(&f.name)
                 || (f.name.eq_ignore_ascii_case(HISTORY_FORMAT) && f.data != 1u32.to_le_bytes())
         })
@@ -312,7 +336,7 @@ pub(super) fn ordinary(mut item: Box<ClipItem>) -> Option<Box<ClipItem>> {
         privacy::wipe(&mut item);
         return None;
     }
-    privacy::classify(item, SensitivePolicy::Skip).ok()
+    privacy::classify_with(item, SensitivePolicy::Skip, rules).ok()
 }
 
 fn row(id: i64, parent: Option<i64>) -> SourceRow {

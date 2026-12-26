@@ -17,10 +17,11 @@ use crate::{ImportError, Result, intake::MAX_IMPORT_BYTES as LIMIT};
 
 type Emit<'a> = dyn FnMut(Option<ClipItem>) -> Result<bool> + 'a;
 
-pub(super) fn read(files: &[std::path::PathBuf], emit: &mut Emit<'_>) -> Result<()> {
-    // Assign strictly descending timestamps from one base so CopyQ's newest-first
-    // order survives SQLite tie-breaking by descending id.
-    let mut clock_ms = jiff::Timestamp::now().as_millisecond();
+pub(super) fn read(
+    files: &[std::path::PathBuf],
+    mut clock_ms: i64,
+    emit: &mut Emit<'_>,
+) -> Result<()> {
     let mut stamped = |item: Option<ClipItem>| {
         let item = item
             .filter(|c| c.formats.iter().map(|f| f.data.len()).sum::<usize>() <= LIMIT)

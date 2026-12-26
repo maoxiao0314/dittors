@@ -34,7 +34,9 @@ use clip_core::model::{
 };
 use import::ImportBytes;
 use jiff::Timestamp;
-use rusqlite::{Connection, OpenFlags, TransactionBehavior, params, types::ValueRef};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, TransactionBehavior, params, types::ValueRef,
+};
 use thiserror::Error;
 
 pub use organize::{Group, Sticky};
@@ -195,7 +197,7 @@ impl Store {
         // Fast path: skip DDL parsing on already-upgraded profiles.
         let ready: bool = db.query_row(
             "SELECT count(*)=16 FROM sqlite_schema
-             WHERE (type='trigger' AND name='clips_flags_au' AND tbl_name='clips')
+             WHERE (type='trigger' AND name='clips_flags_au' AND tbl_name='clips' AND instr(sql,'content_hash')>0)
                 OR (type='index' AND name IN (
                  'idx_blobs_pack','idx_clips_created','idx_clips_prunable','idx_clips_hotkey',
                  'idx_clips_kept','idx_clips_unflagged','idx_clips_link','idx_clips_code',
@@ -209,9 +211,14 @@ impl Store {
         if !ready {
             // Serialize the column check and ALTER with other v2 openers.
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let has_trigger = tx
-                .prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='clips_flags_au' AND tbl_name='clips'")?
-                .exists([])?;
+            let trigger = tx
+                .query_row(
+                    "SELECT instr(sql,'content_hash')>0 FROM sqlite_schema
+                 WHERE type='trigger' AND name='clips_flags_au' AND tbl_name='clips'",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )
+                .optional()?;
             // Additive column & partial indexes also benefit existing v2 profiles without rewriting history.
             if !tx
                 .prepare("SELECT 1 FROM pragma_table_info('clips') WHERE name='flags'")?
@@ -220,13 +227,17 @@ impl Store {
                 tx.execute_batch(
                     "ALTER TABLE clips ADD COLUMN flags INTEGER NOT NULL DEFAULT -1;",
                 )?;
-            } else if !has_trigger {
+            } else if trigger.is_none() {
                 // Edits made without the invalidation trigger may have stale bits.
                 tx.execute("UPDATE clips SET flags=-1 WHERE flags >= 0", [])?;
             }
+            if trigger != Some(true) {
+                index::repair_import_flags(&tx, &dir.join("blobs"))?;
+                tx.execute_batch("DROP TRIGGER IF EXISTS clips_flags_au;")?;
+            }
             tx.execute_batch(
-                "CREATE TRIGGER IF NOT EXISTS clips_flags_au AFTER UPDATE OF preview_text, primary_kind ON clips
-                 WHEN (old.preview_text <> new.preview_text OR old.primary_kind <> new.primary_kind)
+                "CREATE TRIGGER IF NOT EXISTS clips_flags_au AFTER UPDATE OF preview_text, primary_kind, content_hash ON clips
+                 WHEN (old.preview_text <> new.preview_text OR old.primary_kind <> new.primary_kind OR old.content_hash <> new.content_hash)
                    AND (new.flags & 4) = (old.flags & 4) AND new.flags >= 0
                  BEGIN
                      UPDATE clips SET flags = -1 WHERE id = new.id;
@@ -369,9 +380,7 @@ impl Store {
                     item,
                     ValueRef::Blob(digest.as_bytes()),
                     bytes,
-                    self.privacy
-                        .detect(&item.preview_text)
-                        .map(|_| String::new()),
+                    crate::index::IndexedText::inline(item, &self.privacy),
                 )?;
                 ids.push(id);
             } else {
@@ -495,10 +504,12 @@ fn insert_row(
     item: &ClipItem,
     content_hash: ValueRef<'_>,
     bytes: usize,
-    index_text: Option<String>,
+    index::IndexedText {
+        text: index_text,
+        flags,
+    }: index::IndexedText,
 ) -> Result<i64> {
     let preview = truncate_preview(&item.preview_text);
-    let flags = clip_flags(item.primary_kind, preview);
     let id = db
         .prepare_cached(
             "INSERT INTO clips(group_id, content_hash, primary_kind, preview_text, ocr_text,

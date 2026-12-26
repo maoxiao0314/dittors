@@ -61,7 +61,12 @@ enum Command {
     #[command(flatten)]
     Import(ImportCommand),
     /// Export ordinary history to a new JSONL file and its assets. Excludes the vault.
-    ExportJsonl { path: PathBuf },
+    ExportJsonl {
+        path: PathBuf,
+        /// Override the source profile's privacy rules with this config file.
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
     /// Append synthetic records and time two searches.
     Bench {
         #[arg(long, default_value = "10000")]
@@ -94,6 +99,9 @@ struct ImportArgs {
     /// Sample at most this many clips, excluding group rows.
     #[arg(long)]
     limit: Option<usize>,
+    /// Override destination privacy rules for filtered imports (not Ditto).
+    #[arg(long)]
+    config: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -115,6 +123,32 @@ enum ImportCommand {
     ClipboardX(ImportArgs),
 }
 
+fn load_config(dir: &Path, config: Option<&Path>) -> Result<clip_platform::Config, Box<dyn Error>> {
+    use clip_platform::Config;
+    use std::{
+        fs,
+        io::{ErrorKind, Read},
+    };
+    const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
+    let optional = config.is_none();
+    let path = config
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| dir.join("config.toml"));
+    let config = match fs::File::open(&path) {
+        Ok(file) => {
+            let mut text = String::new();
+            file.take(MAX_CONFIG_BYTES + 1).read_to_string(&mut text)?;
+            if text.len() as u64 > MAX_CONFIG_BYTES {
+                return Err(format!("{}: config exceeds 4 MiB", path.display()).into());
+            }
+            Config::parse(&text)?
+        }
+        Err(e) if optional && e.kind() == ErrorKind::NotFound => Config::default(),
+        Err(e) => return Err(format!("{}: {e}", path.display()).into()),
+    };
+    Ok(config)
+}
+
 impl ImportCommand {
     fn parts(&self) -> (ImportKind, &ImportArgs) {
         match self {
@@ -130,13 +164,24 @@ impl ImportCommand {
         let (kind, args) = self.parts();
         let dir = profile::active(args.out.as_deref().unwrap_or(root))?;
         let start = Instant::now();
-        let report = clip_migrate::import(kind, &args.path, &dir, args.limit, |p| {
-            let _ = writeln!(
-                io::stderr(),
-                "progress {}",
-                import_stats(p, start.elapsed())
-            );
-        })?;
+        let rules = if kind == ImportKind::Ditto {
+            if args.config.is_some() {
+                return Err(
+                    "import-ditto preserves all history and does not accept --config".into(),
+                );
+            }
+            clip_core::policy::PrivacyRules::default()
+        } else {
+            load_config(&dir, args.config.as_deref())?.policy.privacy
+        };
+        let report =
+            clip_migrate::import_with_rules(kind, &args.path, &dir, args.limit, &rules, |p| {
+                let _ = writeln!(
+                    io::stderr(),
+                    "progress {}",
+                    import_stats(p, start.elapsed())
+                );
+            })?;
         writeln!(
             io::stdout(),
             "complete {}",
@@ -234,8 +279,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             host::watch(settings.load(&dir)?, on_hotkey, seconds)?;
         }
         Command::Import(command) => command.run(&dir)?,
-        Command::ExportJsonl { path } => {
-            let p = clip_migrate::export_jsonl(&dir, &path)?;
+        Command::ExportJsonl { path, config } => {
+            let rules = load_config(&dir, config.as_deref())?.policy.privacy;
+            let p = clip_migrate::export_jsonl_with_rules(&dir, &path, &rules)?;
             writeln!(
                 io::stdout(),
                 "exported={} groups={} formats={} skipped={}",

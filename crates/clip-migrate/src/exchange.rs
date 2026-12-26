@@ -10,7 +10,7 @@ use std::{
 use clip_core::{
     formats,
     model::{ClipFormat, ClipItem, FormatKind, GroupNode, truncate_preview},
-    policy::detect_sensitive,
+    policy::PrivacyRules,
     transform,
 };
 use clip_store::import::{HistoryEntry, visit_history};
@@ -57,7 +57,7 @@ fn assets(path: &Path) -> PathBuf {
     name.into()
 }
 
-fn private_group(group: &GroupNode) -> bool {
+fn private_group(group: &GroupNode, rules: &PrivacyRules) -> bool {
     group.name.trim().is_empty()
         || group.name.contains('\0')
         || group.parent_id.is_some_and(|id| id <= 0)
@@ -67,10 +67,14 @@ fn private_group(group: &GroupNode) -> bool {
             group.hotkey.as_deref().unwrap_or_default(),
         ]
         .iter()
-        .any(|s| detect_sensitive(s).is_some())
+        .any(|s| rules.detect(s).is_some())
 }
 
 pub fn export_jsonl(dir: &Path, path: &Path) -> Result<Progress> {
+    export_jsonl_with_rules(dir, path, PrivacyRules::standard())
+}
+
+pub fn export_jsonl_with_rules(dir: &Path, path: &Path, rules: &PrivacyRules) -> Result<Progress> {
     let path = std::path::absolute(path)?;
     let parent = path.parent().ok_or(ImportError::InvalidPath)?;
     let assets = assets(&path);
@@ -94,7 +98,7 @@ pub fn export_jsonl(dir: &Path, path: &Path) -> Result<Progress> {
         };
         match row {
             HistoryEntry::Group(id, group, created) => {
-                if private_group(&group) {
+                if private_group(&group, rules) {
                     p.skipped_groups += 1;
                     return Ok(());
                 }
@@ -105,7 +109,7 @@ pub fn export_jsonl(dir: &Path, path: &Path) -> Result<Progress> {
             }
             HistoryEntry::Clip(id, item) => {
                 p.scanned += 1;
-                let Some(mut item) = ordinary(item) else {
+                let Some(mut item) = ordinary(item, rules) else {
                     p.skipped += 1;
                     return Ok(());
                 };
@@ -163,13 +167,20 @@ pub fn export_jsonl(dir: &Path, path: &Path) -> Result<Progress> {
 }
 
 impl Line {
-    fn record(self, line: i64, assets_root: Option<&Path>) -> Option<Record> {
-        let id = self.id.unwrap_or(line);
-        if id <= 0 || self.formats.len() > MAX_FORMATS {
+    fn record(
+        self,
+        line: i64,
+        assets_root: Option<&Path>,
+        rules: &PrivacyRules,
+        times: Times,
+    ) -> Option<Record> {
+        if self.formats.len() > MAX_FORMATS {
             return None;
         }
         if let Some(group) = self.group {
-            return (!private_group(&group)
+            let id = self.id.unwrap_or(line);
+            return (id > 0
+                && !private_group(&group, rules)
                 && self.item.is_none()
                 && self.text.is_none()
                 && self.formats.is_empty())
@@ -194,12 +205,8 @@ impl Line {
             item.primary_kind = FormatKind::Text;
             item.formats = clip.formats;
             item.preview_text = clip.preview_text;
-            if item.created_at_ms == 0 {
-                item.created_at_ms = clip.created_at_ms;
-                item.last_used_at_ms = clip.last_used_at_ms;
-            } else if item.last_used_at_ms == 0 {
-                item.last_used_at_ms = item.created_at_ms;
-            }
+            item.created_at_ms = times.created.unwrap_or(clip.created_at_ms);
+            item.last_used_at_ms = times.used.unwrap_or(item.created_at_ms);
         } else {
             let root = assets_root?;
             let mut remaining = MAX_ASSETS;
@@ -275,32 +282,70 @@ fn validated_assets_root(assets: &Path) -> Option<PathBuf> {
     same_name.then_some(root)
 }
 
-#[derive(Deserialize)]
-struct Envelope {
-    version: Option<u32>,
-    group: Option<serde::de::IgnoredAny>,
+// A Value can collapse duplicate keys and arbitrary-precision number wrappers.
+// Read just the original version token, skipping payloads without allocating them.
+fn check_version(buf: &[u8], line: i64) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Version {
+        #[serde(default = "v1")]
+        version: u64,
+    }
+    fn v1() -> u64 {
+        1
+    }
+
+    if buf.trim_ascii_start().starts_with(b"{")
+        && !matches!(
+            serde_json::from_slice::<Version>(buf),
+            Ok(Version { version: 1 })
+        )
+        && serde_json::from_slice::<serde::de::IgnoredAny>(buf).is_ok()
+    {
+        return Err(ImportError::JsonlVersion(line));
+    }
+    Ok(())
 }
 
-pub(super) fn read(path: &Path, emit: &mut dyn FnMut(Record) -> Result<bool>) -> Result<()> {
+struct Times {
+    created: Option<i64>,
+    used: Option<i64>,
+}
+
+pub(super) fn read(
+    path: &Path,
+    rules: &PrivacyRules,
+    emit: &mut dyn FnMut(Record) -> Result<bool>,
+) -> Result<bool> {
     let assets_root = validated_assets_root(&assets(&std::path::absolute(path)?));
     let mut reader = BufReader::new(File::open(path)?);
     let mut buf = Vec::new();
     let mut index = 0;
     let mut clips = false;
+    let mut references_assets = false;
     while let Some(fits) = crate::intake::read_bounded_line(&mut reader, &mut buf, MAX_LINE)? {
         index += 1;
         let mut record = Record::Skipped;
-        if fits && crate::intake::bounded_json(&buf) {
-            // Check version/ordering envelope before strict deny_unknown_fields decoding
-            // so future JSONL v2 records with new fields fail with Schema instead of skipping.
-            if let Ok(env) = serde_json::from_slice::<Envelope>(&buf)
-                && (env.version.is_some_and(|v| v != 1) || (clips && env.group.is_some()))
-            {
-                return Err(ImportError::Schema("DittoRs JSONL v1"));
+        let bounded = fits && crate::intake::bounded_json(&buf);
+        if bounded {
+            check_version(&buf, index)?;
+        }
+        if bounded && let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_slice(&buf) {
+            if fields.get("group").is_some_and(|group| !group.is_null()) {
+                if clips {
+                    return Err(ImportError::Schema("DittoRs JSONL v1"));
+                }
+            } else {
+                fields.remove("id");
             }
-            if let Ok(line) = serde_json::from_slice::<Line>(&buf) {
+            let time = |key: &str| fields.get("item")?.get(key)?.as_i64();
+            let times = Times {
+                created: time("created_at_ms"),
+                used: time("last_used_at_ms"),
+            };
+            if let Ok(line) = serde_json::from_value::<Line>(serde_json::Value::Object(fields)) {
+                references_assets |= !line.formats.is_empty();
                 record = line
-                    .record(index, assets_root.as_deref())
+                    .record(index, assets_root.as_deref(), rules, times)
                     .unwrap_or(Record::Skipped);
             }
         }
@@ -309,5 +354,8 @@ pub(super) fn read(path: &Path, emit: &mut dyn FnMut(Record) -> Result<bool>) ->
             break;
         }
     }
-    Ok(())
+    Ok(references_assets
+        && !assets_root.is_some_and(|root| {
+            std::fs::read_dir(root).is_ok_and(|mut entries| entries.next().is_some())
+        }))
 }

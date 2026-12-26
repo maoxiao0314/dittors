@@ -668,3 +668,56 @@ fn compact_source_metadata_keeps_long_ditto_titles_and_group_notes() -> Result<(
     assert_eq!(metadata(2)?["mText"], title);
     Ok(())
 }
+
+#[test]
+fn ditto_type_filters_use_plain_body_and_keep_the_display_title() -> Result<(), Box<dyn Error>> {
+    use clip_core::{model::ClipFormat, query::Query};
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("Ditto.db");
+    let out = dir.path().join("out");
+    let db = fixture(&source)?;
+    for (id, title, body) in [
+        (1, "网址书签", "https://example.org/needle"),
+        (2, "函数示例", "fn needle() {}"),
+        (3, "https://example.org/false", "ordinary needle"),
+        (4, "fn false_match() {}", "second needle"),
+        (5, "标题 =>", "plain needle"),
+        (6, "https://example.org/needle", "example.org/needle"),
+    ] {
+        db.execute(
+            "INSERT INTO Main(lID,mText) VALUES(?,?)",
+            rusqlite::params![id, title],
+        )?;
+        let mut data = ClipFormat::unicode(body).data;
+        if id >= 5 {
+            data.extend_from_slice(&[0; 32]);
+        }
+        db.execute(
+            "INSERT INTO Data VALUES(?,?,'CF_UNICODETEXT',?)",
+            rusqlite::params![id, id, data],
+        )?;
+    }
+    drop(db);
+    import_ditto(&source, &out, None, |_| {})?;
+    for old_profile in [false, true] {
+        if old_profile {
+            let db = Connection::open(out.join("history.db"))?;
+            db.execute_batch(
+                "DROP TRIGGER clips_flags_au;
+                 CREATE TRIGGER clips_flags_au AFTER UPDATE OF preview_text, primary_kind ON clips
+                 BEGIN UPDATE clips SET flags=-1 WHERE id=new.id; END;
+                 UPDATE clips SET flags=3;",
+            )?;
+        }
+        let reader = Store::open(&out)?.reader()?;
+        for (query, title) in [
+            ("type:link needle", "网址书签"),
+            ("type:code needle", "函数示例"),
+        ] {
+            let hits = reader.search(&Query::parse(query)?, 20)?.hits;
+            assert_eq!(hits.len(), 1, "{query}");
+            assert_eq!(hits[0].preview_text, title);
+        }
+    }
+    Ok(())
+}

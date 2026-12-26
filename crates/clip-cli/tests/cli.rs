@@ -405,3 +405,166 @@ fn unix_profile_precedence_is_explicit_env_portable_then_desktop_default() {
     check(&[xdg, data], &[], root.join("env").to_str().unwrap());
     check(&[xdg, data], &["--data-dir", "explicit"], "explicit");
 }
+
+#[test]
+fn jsonl_version_errors_include_the_line_and_stop_before_later_records() {
+    let tmp = tempfile::tempdir().unwrap();
+    let input = tmp.path().join("version.jsonl");
+    let dir = tmp.path().join("out");
+    for invalid in [
+        "-1",
+        "4294967296",
+        "1e999",
+        r#"1,"version":1"#,
+        r#"2,"version":1"#,
+        r#"{"$serde_json::private::Number":"1"}"#,
+        r#"{"$serde_json::private::Number":"junk"}"#,
+        "99999999999999999999999999999999999999999999",
+        "2",
+        "null",
+        r#""1""#,
+        "true",
+        "1.0",
+        "[]",
+        "{}",
+    ] {
+        std::fs::write(
+            &input,
+            format!("bad json\n{{\"version\":{invalid},\"future\":true}}\n{{\"text\":\"tail\"}}"),
+        )
+        .unwrap();
+        let result = run(&dir, &["import-jsonl", input.to_str().unwrap()]);
+        assert!(!result.status.success(), "{invalid}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("line 2"),
+            "{invalid}: {:?}",
+            result.stderr
+        );
+        assert!(!String::from_utf8_lossy(&result.stdout).contains("complete"));
+    }
+    assert!(success(&dir, &["stats"]).contains("clips=0"));
+}
+
+#[test]
+fn jsonl_missing_or_empty_asset_directory_fails_without_claiming_completion() {
+    let tmp = tempfile::tempdir().unwrap();
+    let input = tmp.path().join("history.jsonl");
+    let assets = tmp.path().join("history.jsonl.assets");
+    let dir = tmp.path().join("out");
+    std::fs::write(
+        &input,
+        format!(
+            r#"{{"id":1,"group":{{"name":"group"}}}}
+{{"formats":[{{"name":"PNG","asset":"{}"}}]}}
+{{"text":"password=Synthetic-Blocked921"}}"#,
+            "0".repeat(64)
+        ),
+    )
+    .unwrap();
+    for empty in [false, true] {
+        if empty {
+            std::fs::create_dir(&assets).unwrap();
+        }
+        let result = run(&dir, &["import-jsonl", input.to_str().unwrap()]);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains(".assets"));
+        assert!(!String::from_utf8_lossy(&result.stdout).contains("complete"));
+    }
+    let mut mixed = std::fs::read_to_string(&input).unwrap();
+    mixed.push_str("\n{\"text\":\"recoverable\"}");
+    std::fs::write(&input, mixed).unwrap();
+    assert!(success(&dir, &["import-jsonl", input.to_str().unwrap()]).contains("imported=1"));
+}
+
+#[test]
+fn profile_rules_and_explicit_config_filter_exchange_in_both_directions() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let input = tmp.path().join("source.jsonl");
+    let source = tmp.path().join("original");
+    let dest = tmp.path().join("filtered");
+    let rules = tmp.path().join("rules.toml");
+    let output = tmp.path().join("filtered.jsonl");
+    let contents = r#"[privacy]
+keywords = ["qa-only"]
+regex = ['^fixture-[0-9]+$']
+allow_keywords = ["allowed"]
+"#;
+    fs::write(&rules, contents).unwrap();
+    fs::write(
+        &input,
+        r#"{"text":"qa-only"}
+{"text":"fixture-123"}
+{"text":"allowed qa-only"}
+{"text":"normal"}
+{"text":"sensitive-note","item":{"note":"qa-only"}}
+"#,
+    )
+    .unwrap();
+    let input_path = input.to_str().unwrap();
+    assert!(success(&source, &["import-jsonl", input_path]).contains("imported=5"));
+    fs::write(source.join("config.toml"), contents).unwrap();
+    let export = success(&source, &["export-jsonl", output.to_str().unwrap()]);
+    assert!(
+        export.contains("exported=2") && export.contains("skipped=3"),
+        "{export}"
+    );
+    assert_eq!(
+        fs::read_dir(tmp.path().join("filtered.jsonl.assets"))
+            .unwrap()
+            .count(),
+        2
+    );
+    let exported = fs::read_to_string(&output).unwrap();
+    assert!(!exported.contains("fixture-123") && !exported.contains("sensitive-note"));
+    assert!(exported.contains("allowed qa-only"));
+    fs::create_dir(&dest).unwrap();
+    fs::write(dest.join("config.toml"), contents).unwrap();
+    let report = success(
+        tmp.path(),
+        &["import-jsonl", input_path, "--out", dest.to_str().unwrap()],
+    );
+    assert!(
+        report.contains("imported=2") && report.contains("skipped=3"),
+        "{report}"
+    );
+    assert!(success(&dest, &["search", "qa-only"]).contains("returned=1"));
+    assert!(success(&dest, &["search", "fixture-123"]).contains("returned=0"));
+    let other = tmp.path().join("other");
+    assert!(
+        success(
+            &other,
+            &[
+                "import-jsonl",
+                input_path,
+                "--config",
+                rules.to_str().unwrap()
+            ]
+        )
+        .contains("imported=2")
+    );
+    assert!(
+        success(
+            &other,
+            &[
+                "export-jsonl",
+                tmp.path().join("other.jsonl").to_str().unwrap(),
+                "--config",
+                rules.to_str().unwrap()
+            ]
+        )
+        .contains("exported=2")
+    );
+    fs::write(other.join("config.toml"), "[privacy]\nregex = ['(']").unwrap();
+    assert!(
+        !run(
+            &other,
+            &[
+                "export-jsonl",
+                tmp.path().join("invalid.jsonl").to_str().unwrap()
+            ]
+        )
+        .status
+        .success()
+    );
+}

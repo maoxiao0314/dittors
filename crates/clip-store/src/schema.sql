@@ -135,8 +135,8 @@ CREATE TRIGGER IF NOT EXISTS clips_au AFTER UPDATE OF preview_text, index_text, 
     VALUES (new.id, new.search_body, new.ocr_text, new.file_paths, new.note, new.quick_paste_key, new.source_app);
 END;
 
-CREATE TRIGGER IF NOT EXISTS clips_flags_au AFTER UPDATE OF preview_text, primary_kind ON clips
-WHEN (old.preview_text <> new.preview_text OR old.primary_kind <> new.primary_kind)
+CREATE TRIGGER IF NOT EXISTS clips_flags_au AFTER UPDATE OF preview_text, primary_kind, content_hash ON clips
+WHEN (old.preview_text <> new.preview_text OR old.primary_kind <> new.primary_kind OR old.content_hash <> new.content_hash)
   AND (new.flags & 4) = (old.flags & 4) AND new.flags >= 0
 BEGIN
     UPDATE clips SET flags = -1 WHERE id = new.id;

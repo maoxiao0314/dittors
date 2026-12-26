@@ -12,7 +12,10 @@ use std::{
     time::Duration,
 };
 
-use clip_core::model::{ClipItem, GroupNode};
+use clip_core::{
+    model::{ClipItem, GroupNode},
+    policy::PrivacyRules,
+};
 use clip_store::{
     Store,
     import::{ImportPreparation, ImportStager, PreparedClip, SourceRow, StagedFormat},
@@ -59,14 +62,14 @@ impl Pending {
         }
     }
 
-    fn prepare(self, stage: ImportStager<'_>) -> Result<Record> {
+    fn prepare(self, stage: ImportStager<'_>, rules: &PrivacyRules) -> Result<Record> {
         Ok(match self {
             Self::Group(row, group, created) => Record::Group(row, group, created),
             Self::Ditto(row, item, staged) => {
-                Record::Clip(row, Box::new(stage.clip(*item, staged)?))
+                Record::Clip(row, Box::new(stage.clip_with_rules(*item, staged, rules)?))
             }
             Self::Exchange { row, item, repair } => {
-                let Some(mut item) = intake::ordinary(item) else {
+                let Some(mut item) = intake::ordinary(item, rules) else {
                     return Ok(Record::Skipped);
                 };
                 // Verify every original format before draining it. Repairs need
@@ -82,7 +85,7 @@ impl Pending {
                         )?);
                     }
                 }
-                Record::Clip(row, Box::new(stage.clip(*item, staged)?))
+                Record::Clip(row, Box::new(stage.clip_with_rules(*item, staged, rules)?))
             }
         })
     }
@@ -241,6 +244,7 @@ fn failure() -> ImportError {
 fn scan(
     source: &mut dyn HistorySource<Batch = Option<Page>>,
     prep: &ImportPreparation,
+    rules: &PrivacyRules,
     limit: Option<usize>,
     cancelled: &AtomicBool,
     tx: SyncSender<InFlight>,
@@ -267,7 +271,7 @@ fn scan(
                                 if cancelled.load(Ordering::Relaxed) {
                                     return Err(ImportError::Cancelled);
                                 }
-                                row.prepare(stage)
+                                row.prepare(stage, rules)
                             })
                             .collect();
                         if job.reply.send(result).is_err() {
@@ -387,9 +391,9 @@ pub(super) fn stream(
                 if let Some(handle) = input.interrupt() {
                     interrupt.get_or_init(|| handle);
                 }
-                let key = match &input {
-                    Opened::Ditto(source) => &source.key,
-                    Opened::Other(other) => other.key(),
+                let (key, rules) = match &input {
+                    Opened::Ditto(source) => (source.key.as_str(), PrivacyRules::default()),
+                    Opened::Other(other) => (other.key(), other.rules.clone()),
                 };
                 let stage = ImportPreparation::open(&dir, key)?;
                 let mut ditto;
@@ -404,7 +408,8 @@ pub(super) fn stream(
                     }
                     Opened::Other(other) => other,
                 };
-                scan(source, &stage, limit, cancelled, tx, ack)
+                scan(source, &stage, &rules, limit, cancelled, tx, ack)?;
+                Ok::<_, ImportError>(matches!(input, Opened::Other(other) if other.missing_assets))
             })?;
         // Arm a drop guard so even a panic inside `checkpoint` interrupts `import-scan`
         // before `thread::scope` joins it.
@@ -435,8 +440,12 @@ pub(super) fn stream(
         drop(resume);
         let prepared = task.join().map_err(|_| failure())?;
         result?;
-        prepared?;
+        let missing_assets = prepared?;
         store.release_memory()?;
+        // Only the writer knows how many rows survived privacy filtering and deduplication.
+        if missing_assets && report.imported == 0 && report.existing == 0 {
+            return Err(ImportError::MissingAssets);
+        }
         Ok(report)
     })
 }

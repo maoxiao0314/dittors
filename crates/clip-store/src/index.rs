@@ -34,33 +34,63 @@ fn searchable(mut text: String, preview: &str, rules: &PrivacyRules) -> Option<S
     Some(text)
 }
 
-pub(super) fn index_text(item: &ClipItem, rules: &PrivacyRules) -> Option<String> {
-    let preview = &item.preview_text;
+pub(super) struct IndexedText {
+    pub text: Option<String>,
+    pub flags: i64,
+}
+
+impl IndexedText {
+    pub fn inline(item: &ClipItem, rules: &PrivacyRules) -> Self {
+        Self {
+            flags: crate::clip_flags(item.primary_kind, &item.preview_text),
+            text: rules.detect(&item.preview_text).map(|_| String::new()),
+        }
+    }
+
+    // Classify the actual payload before combining it with a custom title for search.
+    fn from_body(item: &ClipItem, text: String, rules: &PrivacyRules) -> Self {
+        let content = if text.is_empty() {
+            &item.preview_text
+        } else {
+            &text
+        };
+        Self {
+            flags: crate::clip_flags(item.primary_kind, content),
+            text: searchable(text, &item.preview_text, rules),
+        }
+    }
+}
+
+pub(super) fn index_text(item: &ClipItem, rules: &PrivacyRules) -> IndexedText {
     if let Some(f) = item.preferred_text() {
-        return searchable(body(&f.name, &f.data), preview, rules);
+        return IndexedText::from_body(item, body(&f.name, &f.data), rules);
     }
-    if preview.chars().nth(PREVIEW_CHARS).is_some() {
-        return searchable(preview.chars().take(INDEX_CHARS).collect(), preview, rules);
+    if item.preview_text.chars().nth(PREVIEW_CHARS).is_some() {
+        return IndexedText::from_body(
+            item,
+            item.preview_text.chars().take(INDEX_CHARS).collect(),
+            rules,
+        );
     }
-    rules.detect(preview).map(|_| String::new())
+    IndexedText::inline(item, rules)
 }
 
 // Ditto imports stream formats into staging files. The title is often shorter
 // than the actual text, so consult the same bounded prefix used during upgrades.
-pub(super) fn staged(item: &ClipItem, pending: &[blob::StagedFormat]) -> Result<Option<String>> {
+pub(super) fn staged(
+    item: &ClipItem,
+    pending: &[blob::StagedFormat],
+    rules: &PrivacyRules,
+) -> Result<IndexedText> {
     if item.formats.is_empty()
         && let Some(f) = PLAIN_TEXT
             .iter()
             .find_map(|name| pending.iter().find(|f| f.name.eq_ignore_ascii_case(name)))
     {
         let bytes = f.text_prefix()?;
-        return Ok(searchable(
-            body(&f.name, &bytes),
-            &item.preview_text,
-            PrivacyRules::standard(),
-        ));
+        return Ok(IndexedText::from_body(item, body(&f.name, &bytes), rules));
     }
-    Ok(index_text(item, PrivacyRules::standard()))
+    Ok(index_text(item, rules))
 }
 
 // SQLite stores the trigger without IF NOT EXISTS or a trailing semicolon.
@@ -252,6 +282,56 @@ fn backfill(db: &Connection, root: &Path) -> Result<()> {
         if let Some(text) = indexed {
             update.execute(params![text, row.get::<_, i64>(0)?])?;
         }
+    }
+    Ok(())
+}
+
+// v0.11.0 classified imported titles. Recover the payload from the existing search
+// index, reading bounded prefixes for ambiguous cases. Windows may pad formats with NULs.
+pub(super) fn repair_import_flags(db: &Connection, root: &Path) -> Result<()> {
+    let mut stmt = db.prepare(
+        "SELECT c.id,c.preview_text,c.index_text,f.format_name,b.hash,b.compression,b.raw_size,
+                b.pack_id,b.pack_offset,b.stored_size
+         FROM import_map m JOIN clips c ON c.id=m.clip_id
+         JOIN clip_formats f ON f.id=(
+             SELECT id FROM clip_formats WHERE clip_id=c.id AND
+             upper(format_name) IN ('CF_UNICODETEXT','CF_TEXT','CF_OEMTEXT')
+             ORDER BY upper(format_name)='CF_UNICODETEXT' DESC,
+                      upper(format_name)='CF_TEXT' DESC,priority DESC,id LIMIT 1)
+         JOIN blobs b ON b.hash=f.blob_hash
+         WHERE m.clip_id IS NOT NULL AND c.primary_kind IN ('text','html','rtf')",
+    )?;
+    let mut rows = stmt.query([])?;
+    let mut update = db.prepare("UPDATE clips SET flags=?1 WHERE id=?2 AND flags<>?1")?;
+    while let Some(row) = rows.next()? {
+        let preview: String = row.get(1)?;
+        let indexed: Option<String> = row.get(2)?;
+        let name: String = row.get(3)?;
+        let mut text = indexed.as_deref().unwrap_or(&preview);
+        let decoded;
+        let ambiguous = indexed.is_none()
+            || text.is_empty()
+            || text
+                .strip_suffix(&preview)
+                .is_some_and(|s| s.ends_with('\n'));
+        if ambiguous && let Ok(hash) = blob::parse_hash(&row.get::<_, String>(4)?) {
+            let same = indexed.is_none()
+                && name.eq_ignore_ascii_case("CF_UNICODETEXT")
+                && hash == blake3::hash(&clip_core::model::ClipFormat::unicode(&preview).data);
+            if !same
+                && let Ok(meta) = blob::Metadata::from_row(row, 5)
+                && let Ok(input) = meta.open(root, &hash)
+                && let Ok(bytes) = blob::prefix_from(input, &meta.codec)
+            {
+                decoded = body(&name, &bytes);
+                text = &decoded;
+            }
+        }
+        let flags = crate::clip_flags(
+            clip_core::model::FormatKind::Text,
+            if text.is_empty() { &preview } else { text },
+        );
+        update.execute(params![flags, row.get::<_, i64>(0)?])?;
     }
     Ok(())
 }

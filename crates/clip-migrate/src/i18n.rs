@@ -8,6 +8,8 @@ clip_core::messages! {
     invalid_path => "Cannot encode the source path as a file URI", "无法将源路径编码为文件 URI";
     schema => "Unsupported source format", "不支持的源格式";
     payload => "Missing or invalid clipboard payload", "剪贴板数据缺失或无效";
+    jsonl_version => "Expected JSONL version 1 at line", "JSONL 版本必须为整数 1，行号";
+    missing_assets => "No clips could be read. Restore the matching .assets folder beside the JSONL file and retry.", "没有可读取的条目。请将配套的 .assets 文件夹放回 JSONL 文件旁再重试。";
     file => "Migration file", "迁移文件";
     sqlite => "Source SQLite", "源库 SQLite";
     required_fields => "expected Main.lID and Data(lParentID,ooData)", "需要 Main.lID、Data.lParentID 和 Data.ooData 字段";

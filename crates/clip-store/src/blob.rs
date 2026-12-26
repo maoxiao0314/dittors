@@ -134,7 +134,7 @@ pub(crate) fn text_prefix(path: &Path, codec: &str) -> io::Result<Vec<u8>> {
     prefix_from(File::open(path)?, codec)
 }
 
-fn prefix_from(file: impl Read, codec: &str) -> io::Result<Vec<u8>> {
+pub(super) fn prefix_from(file: impl Read, codec: &str) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     match codec {
         "raw" => file
