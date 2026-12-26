@@ -13,17 +13,17 @@
 
 DittoRs is a native clipboard manager built with Rust and GPUI Kit. Import your [Ditto](https://github.com/sabrogden/Ditto) groups, pins and aliases, search history, paste a selection or queue clips in order. The interface follows the system language or your choice of English or Simplified Chinese.
 
-**v0.11.0** improves batch imports and short Chinese queries. The released Linux CLI imported 100,000 synthetic Ditto clips in a median of **4.34 seconds**. After restoring a backup, we checked every format and payload byte. [Test details](docs/benchmarks/v0.11.0.md) · [Five clipboard managers compared](#clipboard-tools-compared)
+**v0.11.1** fixes first launch, passphrase handling and import order. You can also correct OCR text in the image preview. [Release notes](CHANGELOG.md) · [Performance tests](docs/benchmarks/v0.11.0.md) · [Compare five tools](#clipboard-tools-compared)
 
 [Back up your profile](docs/MIGRATION.md#upgrading-dittors) before upgrading. The first writable open updates the indexes. Keep the original backup for rollback.
 
-**Windows** · [**x64 MSI**](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/DittoRs-0.11.0-windows-x64.msi) · [x64 ZIP](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/dittors-v0.11.0-x86_64-pc-windows-msvc.zip) · [**ARM64 MSI**](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/DittoRs-0.11.0-windows-arm64.msi) · [ARM64 ZIP](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/dittors-v0.11.0-aarch64-pc-windows-msvc.zip) · [Scoop](#scoop)
+**Windows** · [**x64 MSI**](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.1/DittoRs-0.11.1-windows-x64.msi) · [x64 ZIP](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.1/dittors-v0.11.1-x86_64-pc-windows-msvc.zip) · [**ARM64 MSI**](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.1/DittoRs-0.11.1-windows-arm64.msi) · [ARM64 ZIP](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.1/dittors-v0.11.1-aarch64-pc-windows-msvc.zip) · [Scoop](#scoop)
 
-**Linux** · [Debian / Ubuntu .deb](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/dittors_0.11.0_amd64.deb) · [Portable .tar.gz](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/dittors-v0.11.0-x86_64-unknown-linux-gnu.tar.gz) · [Installation and shortcuts](#linux)
+**Linux** · [Debian / Ubuntu .deb](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.1/dittors_0.11.1_amd64.deb) · [Portable .tar.gz](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.1/dittors-v0.11.1-x86_64-unknown-linux-gnu.tar.gz) · [Installation and shortcuts](#linux)
 
-**macOS** · [Apple Silicon DMG](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/DittoRs-0.11.0-macos-arm64.dmg) · [Intel DMG](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/DittoRs-0.11.0-macos-x86_64.dmg) · [Homebrew](#macos)
+**macOS** · [Apple Silicon DMG](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.1/DittoRs-0.11.1-macos-arm64.dmg) · [Intel DMG](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.1/DittoRs-0.11.1-macos-x86_64.dmg) · [Homebrew](#macos)
 
-[SHA-256](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/SHA256SUMS.txt) · [Verify build provenance](docs/SIGNING.md)
+[SHA-256](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.1/SHA256SUMS.txt) · [Verify build provenance](docs/SIGNING.md)
 
 ![Search for ditto, filter code, preview an image and paste a color into a blank field](assets/screenshots/demo.gif)
 
@@ -61,7 +61,9 @@ Choose **Settings → General → Language** to switch immediately. In `config.t
 
 Both programs accept `--data-dir`, which overrides `DITTORS_DATA_DIR` and the defaults. Use a local disk for the history. [Configuration example](docs/windows-config.example.toml)
 
-**MSI setup.** Review the license, choose an install folder (default `%LOCALAPPDATA%\Programs\DittoRS`) and optionally add a desktop shortcut or start at sign-in. The last page can launch the app. The installer uses Windows Restart Manager to close the installed copy during updates. Save unfinished edits first. For unattended installs use `msiexec /i DittoRs-0.11.0-windows-x64.msi /qn /norestart`. Set `INSTALLDIR="D:\Apps\DittoRs"`, `DESKTOPSHORTCUT=1` or `AUTOSTART=1` as needed.
+**MSI setup.** Review the license, choose an install folder (default `%LOCALAPPDATA%\Programs\DittoRS`) and optionally add a desktop shortcut or start at sign-in. The last page can launch the app. The installer uses Windows Restart Manager to close the installed copy during updates. Save unfinished edits first. For unattended installs use `msiexec /i DittoRs-0.11.1-windows-x64.msi /qn /norestart`. Set `INSTALLDIR="D:\Apps\DittoRs"`, `DESKTOPSHORTCUT=1` or `AUTOSTART=1` as needed.
+
+The main wizard pages have English and Chinese instructions. Offline, Windows Installer can pause for several minutes during policy checks. Avoid launching a second installer. See [offline installation logs](docs/SIGNING.md#offline-windows-installation).
 
 Use **Installed apps** or **Uninstall DittoRs** in Start to remove the program, shortcuts and its startup entry. The history, settings and vault stay in the profile above. For a portable upgrade exit the app and keep the existing `data` folder beside the new executables.
 
@@ -87,7 +89,7 @@ The release packages are built on Ubuntu 22.04 (glibc 2.35). The GUI needs a wor
 **Debian / Ubuntu** installs a DittoRs entry in the applications menu.
 
 ```sh
-sudo apt install ./dittors_0.11.0_amd64.deb
+sudo apt install ./dittors_0.11.1_amd64.deb
 dittors-cli doctor
 dittors --show
 ```
@@ -95,7 +97,7 @@ dittors --show
 **Portable** builds need a writable folder. Keep `portable.flag` and preserve the adjacent `data/` directory when updating.
 
 ```sh
-tar -xzf dittors-v0.11.0-x86_64-unknown-linux-gnu.tar.gz
+tar -xzf dittors-v0.11.1-x86_64-unknown-linux-gnu.tar.gz
 ./DittoRs/dittors-cli doctor
 ./DittoRs/dittors --show
 ```
@@ -190,6 +192,8 @@ Hiding the window keeps your text draft in memory until you exit DittoRs. Press 
 
 Windows supports 38 configurable in-window actions and four global actions. Global shortcuts use `RegisterHotKey` without a low-level keyboard hook.
 
+On Windows, choose the system preference or an installed OCR language under **Settings → Privacy**. In image preview, rerun OCR or edit the indexed text without changing the image.
+
 ### Unload the popup while idle
 
 To release the renderer when the popup is hidden, set `idle_unload_ui_secs = 60` at the top level of `config.toml` and restart DittoRs. The native owner keeps listening for copies and shortcuts. The next wake rebuilds the UI and can take noticeably longer. [Compare memory and wake time](docs/benchmarks/v0.11.0.md#desktop-and-binary-sizes). Editor drafts, pins and queued pastes keep the UI alive.
@@ -217,7 +221,9 @@ Choose **Settings → Data → Migrate history** to import a CopyQ export, an of
 
 Short text can live directly in SQLite. Larger payloads are deduplicated and stored in packs. For a complete profile, use a [backup](#privacy-and-recovery). Copying only `history.db` can leave images and other payloads behind.
 
-Use `dittors-cli.exe export-jsonl history.jsonl` to exchange ordinary history. Keep the JSONL and its `.assets` folder together. Both are unencrypted. The vault is excluded.
+For the portable build, start DittoRs once to initialize `data`, then run `.\dittors-cli.exe export-jsonl history.jsonl` in PowerShell from the extracted directory. Keep the JSONL and its `.assets` folder together. Both are unencrypted. The vault is excluded.
+
+CopyQ, EcoPaste, ClipboardX and JSONL imports use the destination privacy rules. JSONL export uses the source rules. Ditto import preserves all history. Rapid writes can overwrite the clipboard before a reader sees it. Use [file import](docs/MIGRATION.md) for batches.
 
 ## Privacy and recovery
 
@@ -253,7 +259,7 @@ Windows 11 x64, 26 December 2026. We ran all five applications in order in two f
 | EcoPaste v2.3.0 | 14.10 | 26.37 | 4.76 | 1214.07 / 782.96 | 568.42 / 429.01 | 24.92 / 17.72 |
 | ClipboardX v0.8.24 | 15.97 | 42.47 | 7.11 | 626.76 / 608.59 | 44.67 / 39.74 | 2.91 / 3.49 |
 
-Startup ends at input idle. Open history measures a settled, populated app until its window becomes visible. CopyQ includes a CLI round trip. The others use hotkeys. On empty profiles, DittoRs needed a second launch in both runs. With a blank test window in focus, a separate check succeeded on the first shortcut. [Activation tests, process trees and raw results](docs/BENCHMARKS.md)
+Startup ends at input idle. Open history measures a settled, populated app until its window becomes visible. CopyQ includes a CLI round trip. The others use hotkeys. In both v0.11.0 runs, history needed a second launch on an empty desktop. Since v0.11.1 the shortcut can open history even when Windows reports no foreground window. [Activation tests, process trees and raw results](docs/BENCHMARKS.md)
 
 DittoRs used **48.85 / 48.75 MiB** of private memory at idle and **50.75 / 50.59 MiB** after searching and hiding. Median CLI queries took **0.385 / 0.426 ms** for `09999` and **0.198 / 0.186 ms** for `剪贴`. Each run used one warm-up and nine timed searches, excluding process startup and drawing.
 

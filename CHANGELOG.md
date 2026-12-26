@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.11.1 · Safer capture, reliable first launch and import fixes
+
+**Windows 10 22H2 / 11 (x64 and ARM64) · Linux (x86_64, X11 and Wayland) · macOS 13+ (Apple Silicon and Intel)** · [English](https://github.com/maoxiao0314/DittoRs/blob/v0.11.1/README.md) · [简体中文](https://github.com/maoxiao0314/DittoRs/blob/v0.11.1/README_zh.md)
+
+[Back up the profile before upgrading](https://github.com/maoxiao0314/DittoRs/blob/v0.11.1/docs/MIGRATION.md#upgrading-dittors). The first writable open updates derived search flags for existing imports. Portable users should quit the app, keep `data/` and replace the program files.
+
+### Capture and privacy
+
+- Windows can open history even when the foreground window is temporarily unavailable. A missing paste target never receives simulated keys.
+- The Windows vault detaches the input method while the passphrase field is focused and restores it on blur. Passphrase controls reject composition text.
+- Credential detection covers Chinese and English assignments, including full-width colons. A Windows copy over the Unicode limit is skipped with a warning instead of recording a lossy ANSI substitute.
+- Burst diagnostics count large sequence jumps without logging clipboard data. Use a file import for high-rate batches.
+
+### Migration and search
+
+- CopyQ, EcoPaste, ClipboardX and JSONL imports and JSONL exports respect profile privacy rules. Use `--config` to select a different rules file. Ditto import continues to preserve the full archive.
+- Resuming a sampled CopyQ import preserves order. Link and code filters use the pasteable text even when a Ditto item has a custom title.
+- JSONL preserves explicit zero timestamps and ignores source clip IDs. Invalid versions report the line number. Missing assets that leave no usable records cause a clear failure.
+
+### Desktop and installer
+
+- Select an installed Windows OCR language, rerun recognition or correct the indexed text. The preview wraps at narrow widths. Pin hints reflect OCR availability. File rows show counts and the preview lists paths.
+- Group pickers offer creation and accept the assigned shortcut. Tray feedback stays clear of the icon. Failed update checks offer retry. About includes portable upgrade instructions and simplified diagnostics.
+- The GUI supports `--help` and `--version` and reports invalid arguments with a nonzero exit. Windows setup has branded artwork and bilingual instructions.
+- [Verify SHA-256 and build provenance](https://github.com/maoxiao0314/DittoRs/blob/v0.11.1/docs/SIGNING.md). Windows artifacts have no Authenticode signature. macOS apps are ad hoc signed and unnotarized.
+
 ## v0.11.0 · Faster batch imports and precise OCR search
 
 **Windows 10 22H2 / 11 (x64 and ARM64) · Linux (x86_64, X11 and Wayland) · macOS 13+ (Apple Silicon and Intel)** · [English](https://github.com/maoxiao0314/DittoRs/blob/v0.11.0/README.md) · [简体中文](https://github.com/maoxiao0314/DittoRs/blob/v0.11.0/README_zh.md)

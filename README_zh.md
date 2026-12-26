@@ -13,17 +13,17 @@
 
 DittoRs 是用 Rust 和 GPUI Kit 编写的原生剪贴板管理器。可从 [Ditto](https://github.com/sabrogden/Ditto) 迁入分组、置顶与别名，搜索历史、批量粘贴或按顺序使用队列。界面跟随系统语言，也可手动选择简体中文或英文。
 
-**v0.11.0** 改进了批量导入和中文短词检索。用正式 Linux 版导入 10 万条合成 Ditto 图文记录，中位耗时 **4.34 秒**，恢复备份后逐条核对了格式与原始字节。[实测过程](docs/benchmarks/v0.11.0.md) · [五款工具对比](#剪贴板工具对比)
+**v0.11.1** 修复首次呼出、口令保护与迁移排序问题，并支持更正图片 OCR 文字。[更新记录](CHANGELOG.md) · [性能实测](docs/benchmarks/v0.11.0.md) · [五款工具对比](#剪贴板工具对比)
 
 升级前请先[备份当前数据](docs/MIGRATION.md#upgrading-dittors)。第一次以可写方式打开时会更新索引，回退时请用旧版恢复原备份。
 
-**Windows** · [**x64 MSI**](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/DittoRs-0.11.0-windows-x64.msi) · [x64 ZIP](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/dittors-v0.11.0-x86_64-pc-windows-msvc.zip) · [**ARM64 MSI**](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/DittoRs-0.11.0-windows-arm64.msi) · [ARM64 ZIP](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/dittors-v0.11.0-aarch64-pc-windows-msvc.zip) · [Scoop](#scoop)
+**Windows** · [**x64 MSI**](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.1/DittoRs-0.11.1-windows-x64.msi) · [x64 ZIP](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.1/dittors-v0.11.1-x86_64-pc-windows-msvc.zip) · [**ARM64 MSI**](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.1/DittoRs-0.11.1-windows-arm64.msi) · [ARM64 ZIP](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.1/dittors-v0.11.1-aarch64-pc-windows-msvc.zip) · [Scoop](#scoop)
 
-**Linux** · [Debian / Ubuntu .deb](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/dittors_0.11.0_amd64.deb) · [便携版 .tar.gz](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/dittors-v0.11.0-x86_64-unknown-linux-gnu.tar.gz) · [安装与快捷键](#linux)
+**Linux** · [Debian / Ubuntu .deb](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.1/dittors_0.11.1_amd64.deb) · [便携版 .tar.gz](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.1/dittors-v0.11.1-x86_64-unknown-linux-gnu.tar.gz) · [安装与快捷键](#linux)
 
-**macOS** · [Apple 芯片 DMG](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/DittoRs-0.11.0-macos-arm64.dmg) · [Intel DMG](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/DittoRs-0.11.0-macos-x86_64.dmg) · [Homebrew](#macos)
+**macOS** · [Apple 芯片 DMG](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.1/DittoRs-0.11.1-macos-arm64.dmg) · [Intel DMG](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.1/DittoRs-0.11.1-macos-x86_64.dmg) · [Homebrew](#macos)
 
-[SHA-256](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.0/SHA256SUMS.txt) · [核验构建来源](docs/SIGNING.md)
+[SHA-256](https://github.com/maoxiao0314/DittoRs/releases/download/v0.11.1/SHA256SUMS.txt) · [核验构建来源](docs/SIGNING.md)
 
 ![搜索 ditto、筛选代码、预览图片并将色值粘贴到空白输入框](assets/screenshots/demo-zh.gif)
 
@@ -61,7 +61,9 @@ DittoRs 是用 Rust 和 GPUI Kit 编写的原生剪贴板管理器。可从 [Dit
 
 两个程序均支持 `--data-dir`，优先级高于环境变量 `DITTORS_DATA_DIR` 和默认目录。请把历史库存放在本机磁盘。[配置示例](docs/windows-config.example.toml)
 
-**MSI 安装向导**会显示许可协议，默认安装到 `%LOCALAPPDATA%\Programs\DittoRS`。可更改路径、勾选桌面快捷方式和登录自启，安装完成后可直接启动。升级时 Windows Restart Manager 会请求关闭正在运行的安装版，请先保存编辑内容。静默安装可用 `msiexec /i DittoRs-0.11.0-windows-x64.msi /qn /norestart`，按需追加 `INSTALLDIR="D:\Apps\DittoRs"`、`DESKTOPSHORTCUT=1` 或 `AUTOSTART=1`。
+**MSI 安装向导**会显示许可协议，默认安装到 `%LOCALAPPDATA%\Programs\DittoRS`。可更改路径、勾选桌面快捷方式和登录自启，安装完成后可直接启动。升级时 Windows Restart Manager 会请求关闭正在运行的安装版，请先保存编辑内容。静默安装可用 `msiexec /i DittoRs-0.11.1-windows-x64.msi /qn /norestart`，按需追加 `INSTALLDIR="D:\Apps\DittoRs"`、`DESKTOPSHORTCUT=1` 或 `AUTOSTART=1`。
+
+向导的主要步骤有中英文说明。离线环境中，Windows Installer 检查系统策略时可能停留数分钟。请勿重复启动，详见[离线安装日志](docs/SIGNING.md#offline-windows-installation)。
 
 在“已安装的应用”或开始菜单的 **Uninstall DittoRs** 中卸载。程序文件、快捷方式和自启项会移除，历史、配置和保险库仍在上表的数据目录中。升级便携版时先退出程序，再替换可执行文件，保留 `data` 目录。
 
@@ -87,7 +89,7 @@ scoop install dittors/dittors
 **Debian / Ubuntu** 安装后可从应用菜单打开 DittoRs。
 
 ```sh
-sudo apt install ./dittors_0.11.0_amd64.deb
+sudo apt install ./dittors_0.11.1_amd64.deb
 dittors-cli doctor
 dittors --show
 ```
@@ -95,7 +97,7 @@ dittors --show
 **便携版** 请解压到可写目录。保留 `portable.flag`，升级时保留同目录的 `data/`。
 
 ```sh
-tar -xzf dittors-v0.11.0-x86_64-unknown-linux-gnu.tar.gz
+tar -xzf dittors-v0.11.1-x86_64-unknown-linux-gnu.tar.gz
 ./DittoRs/dittors-cli doctor
 ./DittoRs/dittors --show
 ```
@@ -190,6 +192,8 @@ CI 已完成 [Apple 芯片原生测试与 Intel 交叉编译](docs/ARCHITECTURE.
 
 Windows 可自定义 38 个窗口内动作和 4 个全局动作。全局热键使用系统 `RegisterHotKey`，不安装底层键盘钩子。
 
+Windows 可在**设置 → 隐私**选择系统偏好或已安装的 OCR 语言。图片预览可重新识别或更正索引文字，更正不改变原图。
+
 ### 空闲时卸载弹窗
 
 要在弹窗隐藏后释放渲染资源，在 `config.toml` 顶层设置 `idle_unload_ui_secs = 60` 并重启 DittoRs。后台进程继续监听剪贴板和快捷键。下次呼出时需要重建界面，可能明显变慢。[查看驻留与卸载的实测差异](docs/benchmarks/v0.11.0.md#desktop-and-binary-sizes)。尚有编辑草稿、贴图或排队待粘贴的内容时，界面会继续驻留。
@@ -217,7 +221,9 @@ Windows 可自定义 38 个窗口内动作和 4 个全局动作。全局热键�
 
 短文本可以直接保存在 SQLite 中，较大载荷按内容去重并写入打包文件。迁移整份档案时，请使用[完整备份](#隐私与恢复)，单独复制 `history.db` 可能缺少图片等原始载荷。
 
-用 `dittors-cli.exe export-jsonl history.jsonl` 导出普通历史。请将 JSONL 和同名的 `.assets` 文件夹一起保存。两者均未加密，导出内容不包含保险库。
+便携版请先启动一次 DittoRs，初始化 `data`，再从解压目录打开 PowerShell，执行 `.\dittors-cli.exe export-jsonl history.jsonl`。请将 JSONL 与配套的 `.assets` 目录一起保存。两者均未加密，导出不包含保险库。
+
+CopyQ、EcoPaste、ClipboardX 和 JSONL 导入使用目标配置的隐私规则，JSONL 导出使用源配置。Ditto 导入保留全部历史。连续批量写入剪贴板可能覆盖尚未读取的内容，建议用 [CLI 文件导入](docs/MIGRATION.md)。
 
 ## 隐私与恢复
 
@@ -253,7 +259,7 @@ Windows 可自定义 38 个窗口内动作和 4 个全局动作。全局热键�
 | EcoPaste v2.3.0 | 14.10 | 26.37 | 4.76 | 1214.07 / 782.96 | 568.42 / 429.01 | 24.92 / 17.72 |
 | ClipboardX v0.8.24 | 15.97 | 42.47 | 7.11 | 626.76 / 608.59 | 44.67 / 39.74 | 2.91 / 3.49 |
 
-启动和重启计到输入队列空闲。呼出从带库运行稳定后触发，计到窗口可见，CopyQ 包含命令行往返，其余四款使用快捷键。两轮空库检查中，DittoRs 都需要再次启动才显示窗口。另用空白测试窗口接收焦点时，首次按热键即成功。[呼出复测、进程树与原始数据](docs/BENCHMARKS.md)
+启动和重启计到输入队列空闲。呼出从带库运行稳定后触发，计到窗口可见，CopyQ 包含命令行往返，其余四款使用快捷键。v0.11.0 的两轮空库检查都需要再次启动才能显示窗口。v0.11.1 修复了 Windows 暂无前台窗口时首次热键失效的问题。[呼出复测、进程树与原始数据](docs/BENCHMARKS.md)
 
 DittoRs 空闲私有内存为 **48.85 / 48.75 MiB**，搜索并隐藏后为 **50.75 / 50.59 MiB**。CLI 搜索 `09999` 和 `剪贴` 的中位耗时分别为 **0.385 / 0.426 ms** 和 **0.198 / 0.186 ms**。每轮各预热一次、计时九次，不含进程启动和界面绘制。
 
