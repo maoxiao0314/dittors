@@ -18,6 +18,9 @@ theme = "system"
 # F3 临时开关预览。关闭自动 OCR 后仍可手动识别选中的图片。
 preview = false
 ocr_enabled = true
+# auto follows Windows, or choose an installed OCR language such as en-US or zh-Hans-CN.
+# auto 优先使用 Windows 的语言偏好，也可指定已安装的 OCR 语言包，例如 en-US、zh-Hans-CN。
+ocr_language = "auto"
 # Use skip, ephemeral or vault. Set a master password before enabling vault storage.
 # 敏感内容可选 skip、ephemeral、vault。使用 vault 前先在保险库设置主口令。
 sensitive_policy = "skip"

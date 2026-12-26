@@ -24,6 +24,7 @@ clip_core::messages! {
     copy_focus => "Focus changed. Copy cancelled.", "焦点已变化，已取消写回";
     color_format => "Use #RRGGBB for colors", "颜色必须为 #RRGGBB";
     color_value => "Invalid RGB color", "无效的 RGB 色值";
+    ocr_language => "Choose auto or a language tag such as en-US for OCR.", "OCR 语言请填写 auto 或 en-US 等语言标签。";
     separator => "Separator cannot contain NUL", "分隔符不能包含 NUL";
     timeout => "Temporary storage and vault timeouts must be positive", "暂存和保险库超时必须大于零";
     bound(key: crate::Hotkey, name: &str) => "{key} is already assigned to {name}. No changes made.", "{key} 已绑定到{name}，原绑定保持不变";

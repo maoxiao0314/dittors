@@ -27,6 +27,24 @@ impl Apartment {
 
 pub fn installed_languages() -> Result<Vec<String>> {
     let _apartment = Apartment::enter()?;
+    preferred_languages()
+}
+
+fn preferred_languages() -> Result<Vec<String>> {
+    let mut tags = recognizer_languages()?;
+    if let Ok(engine) = OcrEngine::TryCreateFromUserProfileLanguages() {
+        let tag = engine
+            .RecognizerLanguage()
+            .and_then(|lang| lang.LanguageTag())
+            .map_err(crate::native)?
+            .to_string_lossy();
+        tags.retain(|name| !name.eq_ignore_ascii_case(&tag));
+        tags.insert(0, tag);
+    }
+    Ok(tags)
+}
+
+fn recognizer_languages() -> Result<Vec<String>> {
     let languages = OcrEngine::AvailableRecognizerLanguages().map_err(crate::native)?;
     let mut tags = Vec::new();
     for i in 0..languages.Size().map_err(crate::native)? {
@@ -70,31 +88,25 @@ impl clip_platform::OcrEngine for Engine {
     type Image = RgbaImage;
     /// Call on a dedicated worker. Recognition waits for the local WinRT operation.
     fn new() -> Result<Self> {
+        Self::for_language("auto")
+    }
+
+    fn for_language(tag: &str) -> Result<Self> {
         // SAFETY: This pseudo-handle refers to the calling worker and must not be closed.
         unsafe {
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL)
                 .map_err(crate::native)?;
         }
         let apartment = Apartment::enter()?;
-        let languages = OcrEngine::AvailableRecognizerLanguages().map_err(crate::native)?;
-        let mut candidates = Vec::new();
-        for i in 0..languages.Size().map_err(crate::native)? {
-            let language = languages.GetAt(i).map_err(crate::native)?;
-            candidates.push((
-                rank(
-                    &language
-                        .LanguageTag()
-                        .map_err(crate::native)?
-                        .to_string_lossy(),
-                ),
-                language,
-            ));
-        }
-        candidates.sort_by_key(|(order, _)| *order);
-        let recognizer = candidates
-            .iter()
-            .find_map(|(_, lang)| OcrEngine::TryCreateFromLanguage(lang).ok())
+        let languages = preferred_languages()?;
+        let selected = clip_platform::select_ocr_language(&languages, tag)
             .ok_or(Error::Invalid(i18n::no_ocr()))?;
+        let language = windows::Globalization::Language::CreateLanguage(
+            &windows::core::HSTRING::from(selected),
+        )
+        .map_err(crate::native)?;
+        let recognizer = OcrEngine::TryCreateFromLanguage(&language)
+            .map_err(|_| Error::Invalid(i18n::no_ocr()))?;
         let limit = OcrEngine::MaxImageDimension().map_err(crate::native)?;
         Ok(Self {
             recognizer,

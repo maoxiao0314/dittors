@@ -169,6 +169,7 @@ schema! {
         check_for_updates: bool = false,
         sensitive_policy: SensitivePolicy = SensitivePolicy::Skip,
         ocr_enabled: bool = true,
+        ocr_language: String = "auto".into(),
         preview: bool = false,
         plain_text: bool = false,
         single_click: bool = false,
@@ -291,6 +292,15 @@ struct AppRule {
 }
 
 impl Config {
+    pub fn active_ocr_language<'a>(&self, installed: &'a [String]) -> Option<&'a str> {
+        let requested = if cfg!(windows) {
+            self.ocr_language.as_str()
+        } else {
+            "auto"
+        };
+        crate::select_ocr_language(installed, requested)
+    }
+
     pub const DEFAULT_SIZE: (u32, u32) = (660, 540);
 
     pub fn popup_size(&self) -> (u32, u32) {
@@ -320,6 +330,19 @@ impl Config {
         })?;
         let mut config = Self::default();
         s.apply_fields(&mut config);
+        if config.ocr_language.eq_ignore_ascii_case("auto") {
+            config.ocr_language = "auto".into();
+        } else if config.ocr_language.len() > 63
+            || !config.ocr_language.split('-').enumerate().all(|(i, part)| {
+                if i == 0 {
+                    (2..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphabetic())
+                } else {
+                    (1..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric())
+                }
+            })
+        {
+            return Err(Error::Config(i18n::ocr_language().into()));
+        }
         if config.separator.contains('\0') {
             return Err(Error::Config(i18n::separator().into()));
         }
@@ -658,6 +681,27 @@ mod tests {
             assert!(super::Config::parse(&format!("[colors]\n{invalid}")).is_err());
         }
         Ok(())
+    }
+
+    #[test]
+    fn ocr_language_accepts_windows_tags_and_keeps_legacy_profiles_automatic() {
+        assert_eq!(
+            super::Config::parse("ocr_enabled=false")
+                .unwrap()
+                .ocr_language,
+            "auto"
+        );
+        for tag in ["zh-Hans-CN", "en-US", "ja"] {
+            assert_eq!(
+                super::Config::parse(&format!("ocr_language='{tag}'"))
+                    .unwrap()
+                    .ocr_language,
+                tag
+            );
+        }
+        for tag in ["", "en--US", "zh_CN", "../en-US", "123"] {
+            assert!(super::Config::parse(&format!("ocr_language='{tag}'")).is_err());
+        }
     }
 
     #[test]

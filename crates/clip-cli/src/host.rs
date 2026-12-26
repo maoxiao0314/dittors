@@ -140,7 +140,7 @@ pub fn doctor(config: Config) -> Result<(), Box<dyn Error>> {
                     io::stdout(),
                     "ocr_enabled={} ocr_available={} ocr_languages={}",
                     config.ocr_enabled,
-                    !tags.is_empty(),
+                    config.active_ocr_language(&tags).is_some(),
                     tags.join(",")
                 )?,
                 Err(error) => writeln!(io::stdout(), "ocr_available=false reason={error}")?,

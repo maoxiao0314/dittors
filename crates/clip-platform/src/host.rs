@@ -186,10 +186,22 @@ pub trait PopupWindow: Copy + Send + 'static {
     fn save_image_path(&self) -> Result<Option<PathBuf>>;
 }
 
+/// Backends list the system recognizer first. An unavailable explicit language
+/// must not silently cause a different recognizer to replace the existing index.
+pub fn select_ocr_language<'a>(languages: &'a [String], tag: &str) -> Option<&'a str> {
+    languages
+        .iter()
+        .find(|entry| tag == "auto" || entry.eq_ignore_ascii_case(tag))
+        .map(String::as_str)
+}
+
 /// Construct and use the engine on the same recognition worker.
 pub trait OcrEngine: Sized {
     type Image;
     fn new() -> Result<Self>;
+    fn for_language(_language: &str) -> Result<Self> {
+        Self::new()
+    }
     fn max_dimension(&self) -> u32;
     fn recognize(&mut self, pixels: impl Borrow<Self::Image>) -> Result<String>;
 }
@@ -197,6 +209,18 @@ pub trait OcrEngine: Sized {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizer_respects_system_order_and_never_substitutes_an_explicit_language() {
+        let langs = ["en-US".to_owned(), "zh-Hans-CN".to_owned()];
+        assert_eq!(select_ocr_language(&langs, "auto"), Some("en-US"));
+        assert_eq!(
+            select_ocr_language(&langs, "zh-hans-cn"),
+            Some("zh-Hans-CN")
+        );
+        assert_eq!(select_ocr_language(&langs, "fr-FR"), None);
+        assert_eq!(select_ocr_language(&[], "auto"), None);
+    }
 
     #[test]
     fn capabilities_gate_live_actions_but_keep_stored_content_accessible() {

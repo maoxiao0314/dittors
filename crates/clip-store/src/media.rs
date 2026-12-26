@@ -82,25 +82,57 @@ impl Store {
         if text.is_some_and(|s| self.privacy.detect(s).is_some()) {
             return Ok(false);
         }
+        self.apply_ocr(source.key, source.cached(), Some(source), text, current)
+    }
+
+    /// Compare both the image revision and the OCR draft. Neither a late worker
+    /// nor a stale editor should replace an intervening correction.
+    pub fn correct_ocr(&mut self, key: ReplayKey, original: &str, text: &str) -> Result<i64> {
+        if text.contains('\0')
+            || self.privacy.detect(text).is_some()
+            || self.privacy.detect(original).is_some()
+        {
+            return Err(StoreError::Edit(i18n::sensitive_edit()));
+        }
+        if self.apply_ocr(key, original, None, Some(text), || true)? {
+            Ok(key.id)
+        } else {
+            Err(StoreError::HistoryChanged)
+        }
+    }
+
+    fn apply_ocr(
+        &mut self,
+        key: ReplayKey,
+        original: &str,
+        source: Option<&OcrSource>,
+        text: Option<&str>,
+        current: impl FnOnce() -> bool,
+    ) -> Result<bool> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let id = source.id();
+        let id = key.id;
         match crate::replay::keys(&tx, self.generation, &[id]) {
-            Ok(keys) if keys[0] == source.key => {}
+            Ok(keys) if keys[0] == key => {}
             Ok(_) | Err(StoreError::HistoryChanged) => return Ok(false),
             Err(e) => return Err(e),
         }
         let predicate = "id=?1 AND primary_kind='image' AND ocr_text=?2 AND EXISTS (
             SELECT 1 FROM clip_formats WHERE clip_id=?1 AND format_name=?3 AND blob_hash=?4)";
-        let accepted = if let Some(text) = text {
-            tx.execute(
-                &format!("UPDATE clips SET ocr_text=?5 WHERE {predicate}"),
-                params![id, source.cached(), source.format, source.hash, text],
-            )? == 1
-        } else {
-            tx.prepare(&format!("SELECT 1 FROM clips WHERE {predicate}"))?
-                .exists(params![id, source.cached(), source.format, source.hash])?
+        if let Some(source) = source
+            && !tx
+                .prepare(&format!("SELECT 1 FROM clips WHERE {predicate}"))?
+                .exists(params![id, original, source.format, source.hash])?
+        {
+            return Ok(false);
+        }
+        let accepted = match text {
+            Some(text) => tx.execute(
+                "UPDATE clips SET ocr_text=? WHERE id=? AND primary_kind='image' AND ocr_text=?",
+                params![text, id, original],
+            )? == 1,
+            None => true,
         };
         if !accepted {
             return Ok(false);
@@ -156,6 +188,19 @@ impl Reader {
             &format.compression,
             format.location,
         )
+    }
+
+    pub fn selected_paths(&self, key: ReplayKey) -> Result<String> {
+        crate::in_read_tx(&self.db, || {
+            if self.key(key.id)? != key {
+                return Err(StoreError::HistoryChanged);
+            }
+            Ok(self.db.query_row(
+                "SELECT file_paths FROM clips WHERE id=? AND primary_kind='files'",
+                [key.id],
+                |row| row.get(0),
+            )?)
+        })
     }
 
     pub fn details(&self, id: i64) -> Result<Details> {
@@ -545,6 +590,31 @@ mod tests {
         assert_eq!(reader.details(id)?.ocr_text, "new text");
         db.db.execute("DELETE FROM clips WHERE id=?", [id])?;
         assert!(!db.commit_ocr(&edited, None, || true)?);
+        Ok(())
+    }
+
+    #[test]
+    fn manual_ocr_correction_reindexes_and_rejects_stale_and_private_writes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut db = Store::open(dir.path())?;
+        let id = db.insert_batch(&[image(vec![format("CF_DIB", dib(40, 2))])])?[0];
+        let reader = db.reader()?;
+        let key = reader.key(id)?;
+        let (pending, _) = reader.ocr_frame(id, None)?;
+        assert_eq!(db.correct_ocr(key, "", "INVOICE 合同")?, id);
+        assert!(!db.commit_ocr(&pending, Some("stale"), || true)?);
+        assert!(db.correct_ocr(key, "", "conflict").is_err());
+        assert!(
+            db.correct_ocr(key, "INVOICE 合同", "password=synthetic;")
+                .is_err()
+        );
+        let count = |q| reader.count_in(&Query::parse(q).unwrap(), &crate::Scope::default());
+        assert_eq!(count("ocr:invoice")?, 1);
+        assert_eq!(count("合同")?, 1);
+        assert_eq!(reader.details(id)?.ocr_text, "INVOICE 合同");
+        db.correct_ocr(key, "INVOICE 合同", "")?;
+        assert_eq!(count("ocr:invoice")?, 0);
+        assert_eq!(count("合同")?, 0);
         Ok(())
     }
 
