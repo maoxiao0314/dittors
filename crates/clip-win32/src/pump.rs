@@ -464,6 +464,24 @@ fn tray_menu(hwnd: HWND, paused: bool) -> Result<i32> {
     }
 }
 
+fn hotkey_event(
+    binding: Binding,
+    sequence: u32,
+    foreground: impl FnOnce() -> Result<crate::Target>,
+) -> Event {
+    if binding == Binding::Global(Shortcut::Pause) {
+        return Event::PauseHotkey;
+    }
+    match foreground() {
+        Ok(target) => binding.event(target, sequence),
+        // During logon and focus transitions Windows may have no foreground window.
+        Err(_) if binding == Binding::Global(Shortcut::History) => {
+            Event::Hotkey(crate::Target::detached())
+        }
+        Err(error) => Event::Warning(error),
+    }
+}
+
 fn windows_history(hotkey: Hotkey) -> bool {
     native_chord(hotkey) == (MOD_WIN.0, u32::from(VK_V.0))
 }
@@ -800,13 +818,7 @@ impl Windows {
                     WM_HOTKEY if !matches!(mode, Mode::Probe) && msg.hwnd == self.listener => {
                         if let Some(binding) = self.bindings.lookup(msg.wParam.0, msg.lParam.0) {
                             let sequence = clipboard::sequence();
-                            let event = if binding == Binding::Global(Shortcut::Pause) {
-                                Event::PauseHotkey
-                            } else {
-                                snapshot().map_or_else(Event::Warning, |target| {
-                                    binding.event(target, sequence)
-                                })
-                            };
+                            let event = hotkey_event(binding, sequence, snapshot);
                             let _ = events.send(event);
                         }
                     }

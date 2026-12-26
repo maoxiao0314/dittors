@@ -187,13 +187,9 @@ pub(crate) fn capture(
             }
             let app = crate::target::owner_app().unwrap_or_default();
             let formats = clipboard.formats()?;
-            let mut over_limit = false;
-            let mut result = collect(policy, &app, &formats, |id, limit| {
-                clipboard.read(id, limit, &mut over_limit)
+            let result = collect(policy, &app, &formats, |id, limit, exceeded| {
+                clipboard.read(id, limit, exceeded)
             });
-            if over_limit && matches!(result, Capture::Empty(_)) {
-                result = Capture::Ignored("size_limit");
-            }
             // A delayed renderer may advance the sequence while we hold the clipboard.
             let final_seq = sequence();
             Ok((if final_seq == 0 { notified } else { final_seq }, result))
@@ -206,7 +202,7 @@ fn collect(
     policy: &CapturePolicy,
     app: &str,
     formats: &[(u32, String)],
-    mut read: impl FnMut(u32, usize) -> Option<Vec<u8>>,
+    mut read: impl FnMut(u32, usize, &mut bool) -> Option<Vec<u8>>,
 ) -> Capture {
     // Check presence-only exclusions before fetching even the history DWORD.
     let Some(delay) = policy.capture_delay(app, &[]) else {
@@ -227,7 +223,7 @@ fn collect(
             .find(|(_, name)| name.eq_ignore_ascii_case(HISTORY_FORMAT))
     {
         // GlobalAlloc can round up the allocation beyond the four-byte DWORD.
-        let flag = read(*id, 64)
+        let flag = read(*id, 64, &mut false)
             .and_then(|bytes| bytes.first_chunk().copied())
             .map(u32::from_le_bytes);
         if policy
@@ -242,10 +238,32 @@ fn collect(
         primary_kind: FormatKind::Custom,
         ..ClipItem::captured(app.to_owned())
     };
-    policy.capture_formats(&mut item, formats, read);
+    let mut over_limit = false;
+    let mut unicode_pending = formats
+        .iter()
+        .any(|(id, name)| *id == 13 && policy.format_kind(name).is_some());
+    let mut unicode_over_limit = false;
+    policy.capture_formats(&mut item, formats, |id, limit| {
+        if unicode_over_limit {
+            return None;
+        }
+        let mut exceeded = false;
+        let bytes = read(id, limit, &mut exceeded);
+        over_limit |= exceeded;
+        if id == 13 {
+            unicode_pending = false;
+            unicode_over_limit = exceeded;
+        }
+        bytes
+    });
+    // A higher priority image or file list can exhaust the budget before Unicode is read.
+    if unicode_pending || unicode_over_limit {
+        clip_core::privacy::wipe(&mut item);
+        return Capture::Ignored("size_limit");
+    }
     if !item.formats.is_empty() {
         Capture::Item(Box::new(item))
-    } else if policy.max_format_bytes == 0 || policy.max_total_bytes == 0 {
+    } else if over_limit || policy.max_format_bytes == 0 || policy.max_total_bytes == 0 {
         Capture::Ignored("size_limit")
     } else if !formats.is_empty()
         && !formats
@@ -450,7 +468,7 @@ mod tests {
             _ => panic!(),
         };
         let mut reads = Vec::new();
-        let Capture::Item(mut item) = collect(&policy, "Excel.exe", &source, |id, _| {
+        let Capture::Item(mut item) = collect(&policy, "Excel.exe", &source, |id, _, _| {
             reads.push(id);
             Some(data(id))
         }) else {
@@ -508,8 +526,9 @@ mod tests {
         ] {
             let mem = allocate(&bytes)?;
             // SAFETY: mem is our synthetic allocation, retained throughout the synchronous copy.
-            let read = |_, limit| unsafe { copy_global(*mem, limit, &mut false) };
-            assert!(read(id, bytes.len() - 1).is_none());
+            let read =
+                |_, limit, exceeded: &mut bool| unsafe { copy_global(*mem, limit, exceeded) };
+            assert!(read(id, bytes.len() - 1, &mut false).is_none());
             let formats = [(id, name.to_owned())];
             let Capture::Item(item) = collect(&CapturePolicy::default(), "", &formats, read) else {
                 panic!("missing {name}");
@@ -565,9 +584,12 @@ mod tests {
                     formats.push((0xc001, "Clipboard Viewer Ignore".into()));
                     enumeration_end(ERROR_SUCCESS)?;
                 }
-                Ok(collect(&CapturePolicy::default(), "", &formats, |_, _| {
-                    panic!("read with incomplete or private format list")
-                }))
+                Ok(collect(
+                    &CapturePolicy::default(),
+                    "",
+                    &formats,
+                    |_, _, _| panic!("read with incomplete or private format list"),
+                ))
             },
             |d| delays.push(d.as_millis()),
         )?;
@@ -614,7 +636,7 @@ mod tests {
             (0xc001, HISTORY_FORMAT.into()),
             (0xc002, "Clipboard Viewer Ignore".into()),
         ];
-        let result = collect(&policy, "", &formats, |id, _| {
+        let result = collect(&policy, "", &formats, |id, _, _| {
             assert_eq!(id, 13);
             Some(vec![65, 0, 0, 0])
         });
@@ -631,7 +653,7 @@ mod tests {
             (13, "CF_UNICODETEXT".into()),
             (0xc001, HISTORY_FORMAT.into()),
         ];
-        let never = |_, _| panic!("unexpected clipboard read");
+        let never = |_, _, _: &mut bool| panic!("unexpected clipboard read");
         assert!(matches!(
             collect(&policy, "PRIVATE.EXE", &formats, never),
             Capture::Ignored("blocked_app")
@@ -653,14 +675,14 @@ mod tests {
             Some(vec![0; 8]),
             Some(vec![2, 0, 0, 0]),
         ] {
-            let result = collect(&policy, "", &formats, |id, _| {
+            let result = collect(&policy, "", &formats, |id, _, _| {
                 assert_eq!(id, 0xc001);
                 flag.clone()
             });
             assert!(matches!(result, Capture::Ignored("privacy_marker")));
         }
         let mut reads = Vec::new();
-        let result = collect(&policy, "", &formats, |id, _| {
+        let result = collect(&policy, "", &formats, |id, _, _| {
             reads.push(id);
             Some(if id == 0xc001 {
                 vec![1, 0, 0, 0]
@@ -676,7 +698,7 @@ mod tests {
     fn ownerless_browser_clear_then_write_retries_only_the_empty_read() {
         let mut policy = CapturePolicy::default();
         let formats = [(13, "CF_UNICODETEXT".to_owned())];
-        let no_data = |_, _| None;
+        let no_data = |_, _, _: &mut bool| None;
         assert!(matches!(
             collect(&policy, "", &[], no_data),
             Capture::Empty(_)
@@ -686,7 +708,7 @@ mod tests {
             .remove(0)
             .data;
         assert!(
-            matches!(collect(&policy, "", &formats, |_, _| Some(text.clone())),
+            matches!(collect(&policy, "", &formats, |_, _, _| Some(text.clone())),
             Capture::Item(item) if item.source_app.is_none() && item.preview_text == "export PATH=/usr/bin")
         );
         policy.ignore_unknown_source = true;
@@ -699,6 +721,57 @@ mod tests {
             collect(&policy, "chrome.exe", &formats, no_data),
             Capture::Ignored("size_limit")
         ));
+    }
+
+    #[test]
+    fn oversized_unicode_rejects_synthesized_ansi_and_other_formats() -> Result<()> {
+        let formats = [
+            (1, "CF_TEXT".into()),
+            (7, "CF_OEMTEXT".into()),
+            (13, "CF_UNICODETEXT".into()),
+            (0xc001, "HTML Format".into()),
+        ];
+        for limit in [160, CapturePolicy::default().max_format_bytes] {
+            let mut bytes = ClipItem::text("中文😀").formats.remove(0).data;
+            bytes.truncate(8);
+            bytes.resize(limit, b'A');
+            bytes.extend([0, 0]);
+            let mem = allocate(&bytes)?;
+            for (max_format_bytes, max_total_bytes) in [(limit, limit + 64), (limit + 64, limit)] {
+                let policy = CapturePolicy {
+                    max_format_bytes,
+                    max_total_bytes,
+                    ..Default::default()
+                };
+                let result = collect(&policy, "", &formats, |id, budget, exceeded| {
+                    assert_eq!(id, 13);
+                    // SAFETY: the synthetic allocation outlives this synchronous copy.
+                    unsafe { copy_global(*mem, budget, exceeded) }
+                });
+                assert!(matches!(result, Capture::Ignored("size_limit")));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn image_consuming_the_total_budget_cannot_drop_unicode_silently() {
+        let policy = CapturePolicy {
+            max_format_bytes: 160,
+            max_total_bytes: 160,
+            ..Default::default()
+        };
+        let formats = [
+            (8, "CF_DIB".into()),
+            (13, "CF_UNICODETEXT".into()),
+            (1, "CF_TEXT".into()),
+            (7, "CF_OEMTEXT".into()),
+        ];
+        let result = collect(&policy, "test.exe", &formats, |id, budget, _| {
+            assert_eq!((id, budget), (8, 160));
+            Some(vec![0; 160])
+        });
+        assert!(matches!(result, Capture::Ignored("size_limit")));
     }
 
     #[test]
@@ -717,7 +790,7 @@ mod tests {
             (8, "CF_DIB".into()),
         ];
         let mut reads = Vec::new();
-        let result = collect(&policy, "test.exe", &formats, |id, limit| {
+        let result = collect(&policy, "test.exe", &formats, |id, limit, _| {
             reads.push((id, limit));
             let size = match id {
                 8 => 11,

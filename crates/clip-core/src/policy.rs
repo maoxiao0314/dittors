@@ -127,16 +127,27 @@ impl CapturePolicy {
             FormatKind::Custom => 4,
         });
         let mut remaining = self.max_total_bytes;
-        for (id, name, _, index) in allowed {
+        let mut unicode_unavailable = false;
+        for (id, name, kind, index) in allowed {
+            // Windows synthesizes these lossy encodings from CF_UNICODETEXT.
+            if unicode_unavailable && matches!(id, 1 | 7) {
+                continue;
+            }
             let limit = self.max_format_bytes.min(remaining);
             if limit == 0 {
                 break;
             }
             let Some(data) = read(id, limit).filter(|bytes| bytes.len() <= limit) else {
+                unicode_unavailable |= id == 13;
                 continue;
             };
             remaining -= data.len();
-            let prefix = &data[..data.len().min(PREFIX)];
+            // A partial DROPFILES list loses both the true count and its trailing paths.
+            let prefix = if kind == FormatKind::Files {
+                data.as_slice()
+            } else {
+                &data[..data.len().min(PREFIX)]
+            };
             let win_format_id = describe(item, name, prefix);
             fallback_text(&mut item.preview_text, win_format_id, prefix);
             item.formats.push(ClipFormat {
@@ -168,7 +179,7 @@ pub enum SensitiveKind {
 }
 
 // Minimum number of input bytes or UTF-16 units that can match a rule below.
-pub(crate) const MIN_SENSITIVE_UNITS: usize = "pwd=x".len();
+pub(crate) const MIN_SENSITIVE_UNITS: usize = 4;
 
 // Allow adjacent CJK text and list markers, but not a prefix inside an ASCII identifier.
 macro_rules! credential {
@@ -178,7 +189,10 @@ macro_rules! credential {
 }
 
 const BEARER: &str = credential!(r"((?i:bearer))[ \t]+([A-Za-z0-9._~+/-]+=*)");
-const ASSIGNMENT: &str = r"(?i)(?:^|\W|_)(pwd|password|pgpassword|accountkey)(\s*=\s*)([^;\s]+)";
+const ASSIGNMENT: &str = concat!(
+    r"(?i)(?:^|\W|_)(pwd|password|passwd|pgpassword|accountkey|secret|token|api[_-]?key|密码|口令|密钥)",
+    r#"["']?\s*([=:：])"#,
+);
 
 const RULES: &[(SensitiveKind, &str)] = &[
     (
@@ -205,10 +219,7 @@ const RULES: &[(SensitiveKind, &str)] = &[
     (SensitiveKind::Bearer, BEARER),
     (
         SensitiveKind::ConnectionString,
-        concat!(
-            r"(?i)(?:[a-z][a-z0-9+.-]*://[^\s/:@]*:[^\s/@]+@|",
-            r#""(?:pwd|password|accountkey)"\s*:\s*"[^"]+)"#,
-        ),
+        r"(?i)[a-z][a-z0-9+.-]*://[^\s/:@]*:[^\s/@]+@",
     ),
     (SensitiveKind::ConnectionString, ASSIGNMENT),
 ];
@@ -257,29 +268,87 @@ fn has_bearer_token(text: &str) -> bool {
     })
 }
 
-fn has_password_value(text: &str) -> bool {
+// Unquoted labels are also used in documentation and typed declarations.
+fn looks_like_declaration_or_prose(word: &str, rest: &str) -> bool {
+    let ty = word.trim_end_matches(')');
+    let types = [
+        "string", "str", "&str", "number", "boolean", "bool", "int", "bytes", "any", "unknown",
+        "object",
+    ];
+    if types.iter().any(|name| ty.eq_ignore_ascii_case(name))
+        || ty.starts_with("Option<")
+        || ty.starts_with("Optional[")
+    {
+        return true;
+    }
+    let rest = rest.trim_start_matches([' ', '\t']);
+    let line = rest.lines().next().unwrap_or_default();
+    word.chars().all(char::is_alphabetic)
+        && line
+            .chars()
+            .all(|c| c.is_alphabetic() || c.is_whitespace() || "。，！？,.!?".contains(c))
+        && (!line.is_empty()
+            || word.eq_ignore_ascii_case("help")
+            || ["如何", "请", "用于", "需要"]
+                .iter()
+                .any(|p| word.starts_with(p)))
+}
+
+fn assignment(text: &str, options: &PrivacySettings) -> Option<SensitiveKind> {
     static ASSIGNMENTS: LazyLock<Result<regex::Regex, regex::Error>> =
         LazyLock::new(|| regex::Regex::new(ASSIGNMENT));
-    let Ok(re) = &*ASSIGNMENTS else { return true };
-    re.captures_iter(text).any(|m| {
-        let (_, [key, op, value]) = m.extract();
-        if matches!(value, "\"\"" | "''") {
-            return false;
+    let Ok(re) = &*ASSIGNMENTS else {
+        return Some(SensitiveKind::DetectorUnavailable);
+    };
+    // Match only the field and operator. An empty field must not consume the next assignment.
+    for m in re.captures_iter(text) {
+        let (whole, [key, op]) = m.extract();
+        let tail = &text[m.get(0)?.end()..];
+        let value = tail.trim_start();
+        if value.is_empty()
+            || value.starts_with([';', ',', '}', ']', '=', '>'])
+            || value.starts_with("# ")
+            || value.starts_with("// ")
+        {
+            continue;
         }
-        // Restrict source-code exemptions to spaced assignments, never
-        // environment variables or passwords containing parentheses.
-        if !matches!(key, "pwd" | "password") || op == "=" || m[0].starts_with('_') {
-            return true;
+        if let Some(quote @ ('"' | '\'')) = value.chars().next() {
+            let body = value[1..].split(quote).next()?;
+            if body.trim().is_empty() {
+                continue;
+            }
+            return Some(SensitiveKind::ConnectionString);
         }
-        let rhs = value.trim_end_matches([';', ',']);
-        !matches!(rhs, "None" | "null" | "nil" | "undefined")
-            && !rhs.strip_suffix("()").is_some_and(|name| {
-                name.contains('.')
-                    && name
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.'))
-            })
-    })
+        let word = value
+            .split([' ', '\t', '\r', '\n', ';', ',', '}', ']'])
+            .next()?;
+        let colon = op != "=";
+        if colon && looks_like_declaration_or_prose(word, &value[word.len()..]) {
+            continue;
+        }
+        let spaced = whole.ends_with(" =") || value.len() != tail.len();
+        if (colon || spaced)
+            && !whole.starts_with('_')
+            && (matches!(word, "None" | "null" | "nil" | "undefined")
+                || word.strip_suffix("()").is_some_and(|name| {
+                    !name.is_empty()
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphabetic() || matches!(b, b'_' | b'.'))
+                }))
+        {
+            continue;
+        }
+        if options.high_entropy
+            && key.eq_ignore_ascii_case("token")
+            && word.is_ascii()
+            && high_entropy(word)
+        {
+            return Some(SensitiveKind::HighEntropy);
+        }
+        return Some(SensitiveKind::ConnectionString);
+    }
+    None
 }
 
 fn builtin(text: &str, options: &PrivacySettings) -> Option<SensitiveKind> {
@@ -299,7 +368,10 @@ fn builtin(text: &str, options: &PrivacySettings) -> Option<SensitiveKind> {
         if kind == SensitiveKind::Bearer && !has_bearer_token(text) {
             continue;
         }
-        if pattern == ASSIGNMENT && !has_password_value(text) {
+        if pattern == ASSIGNMENT {
+            if let Some(kind) = assignment(text, options) {
+                return Some(kind);
+            }
             continue;
         }
         return Some(kind);
@@ -474,6 +546,41 @@ mod tests {
     }
 
     #[test]
+    fn captured_file_metadata_includes_paths_beyond_the_text_preview_limit() {
+        let paths = (0..2048)
+            .map(|i| format!("C:/folder/资料 {i}.txt"))
+            .collect::<Vec<_>>();
+        let bytes = crate::formats::encode_dropfiles(&paths);
+        assert!(bytes.len() > 64 * 1024);
+        let mut clip = ClipItem::default();
+        CapturePolicy::default().capture_formats(&mut clip, &[(15, "CF_HDROP".into())], |_, _| {
+            Some(bytes.clone())
+        });
+        assert_eq!(clip.file_paths, paths);
+    }
+
+    #[test]
+    fn unavailable_unicode_never_falls_back_to_lossy_text() {
+        let formats = [
+            (1, "CF_TEXT".into()),
+            (7, "CF_OEMTEXT".into()),
+            (13, "CF_UNICODETEXT".into()),
+        ];
+        let policy = CapturePolicy::default();
+        let mut item = ClipItem::default();
+        policy.capture_formats(&mut item, &formats, |id, limit| {
+            assert_eq!(id, 13);
+            assert_eq!(limit, MAX_BYTES);
+            None
+        });
+        assert!(item.formats.is_empty());
+        policy.capture_formats(&mut item, &formats[..1], |_, _| {
+            Some(b"ANSI only\0".to_vec())
+        });
+        assert_eq!(item.preview_text, "ANSI only");
+    }
+
+    #[test]
     fn credential_prefixes_require_a_left_delimiter() {
         use crate::privacy::{SensitivePolicy, classify};
         let key = format!("sk-{}", "a".repeat(20));
@@ -602,6 +709,76 @@ mod tests {
         }
         for prefix in ["中", "a", "1", "\u{301}", "Ω"] {
             assert_eq!(detect_sensitive(&format!("{prefix}Pwd=x")), None);
+        }
+    }
+
+    #[test]
+    fn bilingual_assignments_respect_all_three_privacy_policies() {
+        use crate::privacy::{SensitivePolicy::*, classify_with};
+        for text in [
+            "password: Synthetic-Zoo432",
+            "password: Synthetic Zoo432",
+            "PGPASSWORD = Demo432()",
+            "token: Example 123+data",
+            "password:Another-Fiction432",
+            "密码：Synthetic-Zoo432",
+            "密码=Synthetic-Xzy679",
+            "密码：示例口令456",
+            "passwd: sample-nope",
+            "pwd:\r\n  Fiction432",
+            "SECRET =\n \"safe test\"",
+            "token：Example42",
+            "api_key = Synthetic012",
+            "口令: \n Synthetic432",
+            "密钥：\tExample123",
+            "密码=x",
+            r#"{"secret": "Example345"}"#,
+            "password: help\npassword: Another-Fiction432",
+        ] {
+            for policy in [Skip, Ephemeral, Vault] {
+                let item = Box::new(ClipItem::text(text));
+                let Err((SensitiveKind::ConnectionString, secret)) =
+                    classify_with(item, policy, PrivacyRules::standard())
+                else {
+                    panic!("missed synthetic assignment {text:?}");
+                };
+                assert_eq!(
+                    secret.as_ref().map(|s| s.policy),
+                    (policy != Skip).then_some(policy)
+                );
+                if let Some(secret) = secret {
+                    assert_eq!(secret.text.as_str(), text);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn credential_field_names_are_not_secrets_without_values() {
+        for text in [
+            "The token is refreshed on login.",
+            "如何修改密码？",
+            "# Password: Reset instructions",
+            "密码：如何修改登录密码",
+            "密钥：用于保护账户",
+            "Password: help",
+            "password: ",
+            "密码：\n  ",
+            "password: \"\"",
+            "secret=''",
+            "password: # fill this in",
+            "password == typed",
+            "token => callback(token)",
+            "password: String,",
+            "const token: string = readToken();",
+            "fn update(password: &str) {}",
+            "struct Entry { secret: Option<String> }",
+            "let password = input.text();",
+            "const token = getToken();",
+            "api_key = None",
+            "let secret = \"\";",
+        ] {
+            assert_eq!(detect_sensitive(text), None, "{text}");
         }
     }
 

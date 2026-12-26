@@ -278,10 +278,11 @@ fn complete_paths(bytes: &[u8], canonical: bool) -> Option<Vec<String>> {
     }
 }
 
+// Limit allocations for malformed lists containing millions of tiny paths.
+const MAX_PATHS: usize = 65_536;
+const MAX_PATH_BYTES: usize = 128 * 1024;
+
 fn parse_paths(chars: impl Iterator<Item = Option<char>>, canonical: bool) -> Option<Vec<String>> {
-    // Bound allocations for a malformed list containing millions of tiny paths.
-    const MAX_PATHS: usize = 65_536;
-    const MAX_PATH_BYTES: usize = 128 * 1024;
     let mut paths = Vec::new();
     let mut path = String::new();
     for ch in chars {
@@ -311,8 +312,14 @@ fn drop_paths(bytes: &[u8]) -> Option<Vec<String>> {
                 if current.is_empty() {
                     break;
                 }
+                if paths.len() == MAX_PATHS {
+                    return None;
+                }
                 paths.push(std::mem::take(&mut current));
             } else {
+                if current.len() + ch.len_utf8() > MAX_PATH_BYTES {
+                    return None;
+                }
                 current.push(ch);
             }
         }
@@ -322,6 +329,9 @@ fn drop_paths(bytes: &[u8]) -> Option<Vec<String>> {
         for part in names[..end].split(|&b| b == 0) {
             if part.is_empty() {
                 break;
+            }
+            if paths.len() == MAX_PATHS || part.len() > MAX_PATH_BYTES {
+                return None;
             }
             paths.push(String::from_utf8_lossy(part).into_owned());
         }

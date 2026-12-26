@@ -2,6 +2,23 @@ use super::*;
 use clip_platform::Controls as _;
 
 #[test]
+fn first_history_hotkey_without_foreground_opens_without_a_paste_target() {
+    let missing = || Err(Error::Stopped);
+    let event = hotkey_event(Binding::Global(Shortcut::History), 0, missing);
+    assert!(matches!(event, Event::Hotkey(target) if !target.is_foreground() && !target.restore()));
+    for binding in [
+        Binding::Item(7),
+        Binding::Global(Shortcut::Queue),
+        Binding::Global(Shortcut::PlainLatest),
+    ] {
+        assert!(matches!(
+            hotkey_event(binding, 1, missing),
+            Event::Warning(_)
+        ));
+    }
+}
+
+#[test]
 fn tray_settings_and_logs_are_available_even_when_paused() {
     for paused in [true, false] {
         let items = tray_items(paused);
