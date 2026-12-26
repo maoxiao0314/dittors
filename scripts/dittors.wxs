@@ -7,7 +7,7 @@
     <?define AppGuid="D3E7FDAE-24EF-4AF8-8AA7-156FAB455580" ?>
     <?define CliGuid="84CA6524-C97A-4DA1-813A-92026F4FD0CD" ?>
   <?endif?>
-  <Product Id="*" Name="DittoRs" Manufacturer="DittoRs" Language="1033"
+  <Product Id="*" Name="DittoRs" Manufacturer="DittoRs" Language="1033" Codepage="936"
            Version="$(var.Version)" UpgradeCode="8E5F04E7-D3BC-4C80-8E3D-FD2B1792B5FE">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"/>
     <Icon Id="DittoRs.ico" SourceFile="assets/dittors.ico"/>
@@ -49,25 +49,29 @@
       OR ($App = 3 AND AUTOSTART = 1 AND (NOT EXISTINGRUN OR EXISTINGRUN ~= InstalledExe OR EXISTINGRUN ~= QuotedExe))
     </SetProperty>
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR"/>
+    <WixVariable Id="WixUIBannerBmp" Value="assets/installer-banner.bmp"/>
+    <WixVariable Id="WixUIDialogBmp" Value="assets/installer-dialog.bmp"/>
     <WixVariable Id="WixUILicenseRtf" Value="License.rtf"/>
-    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch DittoRs"/>
-    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="Uninstalling DittoRs keeps your clipboard history, settings and vault."/>
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="!(loc.Launch)"/>
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="!(loc.DataKept)"/>
     <Property Id="WixShellExecTarget" Value="[#ClipApp]"/>
     <CustomAction Id="LaunchDittoRs" BinaryKey="WixCA" DllEntry="WixShellExec" Impersonate="yes"/>
     <UI>
       <UIRef Id="WixUI_InstallDir"/>
+      <TextStyle Id="DittoRsHeading" FaceName="Microsoft YaHei UI" Size="11" Bold="yes"/>
+      <TextStyle Id="DittoRsBody" FaceName="Microsoft YaHei UI" Size="9"/>
       <Dialog Id="InstallOptionsDlg" Width="370" Height="270" Title="[ProductName] Setup">
         <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner"/>
         <Control Id="Title" Type="Text" X="15" Y="6" Width="290" Height="15" Transparent="yes" NoPrefix="yes"
-                 Text="{\WixUI_Font_Title}Installation options"/>
-        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" Text="Choose shortcuts for your Windows account."/>
+                 Text="{\DittoRsHeading}!(loc.OptionsTitle)"/>
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" Text="{\DittoRsBody}!(loc.OptionsHint)"/>
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0"/>
         <Control Id="Desktop" Type="CheckBox" X="24" Y="65" Width="320" Height="18"
-                 Property="DESKTOPSHORTCUT" CheckBoxValue="1" Text="Create a &amp;desktop shortcut"/>
+                 Property="DESKTOPSHORTCUT" CheckBoxValue="1" Text="!(loc.Desktop)"/>
         <Control Id="Login" Type="CheckBox" X="24" Y="90" Width="320" Height="18"
-                 Property="AUTOSTART" CheckBoxValue="1" Text="Start DittoRs when I &amp;sign in to Windows"/>
+                 Property="AUTOSTART" CheckBoxValue="1" Text="!(loc.Startup)"/>
         <Control Id="History" Type="Text" X="24" Y="142" Width="315" Height="44"
-                 Text="DittoRs stores history separately from the program files. Uninstalling keeps your history, settings and vault."/>
+                 Text="{\DittoRsBody}!(loc.DataKept)"/>
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0"/>
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
           <Publish Event="NewDialog" Value="InstallDirDlg">1</Publish>

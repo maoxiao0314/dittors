@@ -1,4 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<WixLocalization Culture="en-us" xmlns="http://schemas.microsoft.com/wix/2006/localization">
-  <String Id="VerifyReadyDlgRemoveText">Remove [ProductName], its shortcuts and Windows startup entry. Your clipboard history, settings and vault will be kept. Click Cancel to leave everything unchanged.</String>
+<WixLocalization Culture="en-us" Codepage="936" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+  <String Id="WelcomeDlgTitle">{\DittoRsHeading}DittoRs Setup  安装向导</String>
+  <String Id="WelcomeDlgDescription">{\DittoRsBody}Install DittoRs for your Windows account. Click Next to continue.&#13;&#10;&#13;&#10;安装到当前 Windows 账户。点击 Next 继续。</String>
+  <String Id="LicenseAgreementDlgTitle">{\DittoRsHeading}License  许可协议</String>
+  <String Id="LicenseAgreementDlgDescription">{\DittoRsBody}Review the GNU GPL v3.  请阅读以下许可协议。</String>
+  <String Id="LicenseAgreementDlgLicenseAcceptedCheckBox">I &amp;accept the terms of the license.  我接受许可协议。</String>
+  <String Id="InstallDirDlgTitle">{\DittoRsHeading}Destination  安装位置</String>
+  <String Id="InstallDirDlgDescription">{\DittoRsBody}Click Change to browse.  点击 Change 选择其他文件夹。</String>
+  <String Id="InstallDirDlgFolderLabel">{\DittoRsBody}Install DittoRs to  安装目录</String>
+  <String Id="OptionsTitle">Options  安装选项</String>
+  <String Id="OptionsHint">For your Windows account only.  仅对当前账户生效。</String>
+  <String Id="Desktop">Create a &amp;desktop shortcut  创建桌面快捷方式</String>
+  <String Id="Startup">Start DittoRs when I &amp;sign in  登录 Windows 时启动</String>
+  <String Id="DataKept">Uninstalling keeps your history, settings and vault.&#13;&#10;卸载时保留剪贴板历史、设置和保险库。</String>
+  <String Id="VerifyReadyDlgInstallTitle">{\DittoRsHeading}Ready to install  准备安装</String>
+  <String Id="VerifyReadyDlgInstallText">{\DittoRsBody}Click Install to begin, or Back to review your settings.&#13;&#10;&#13;&#10;点击 Install 开始安装，或点击 Back 返回检查设置。</String>
+  <String Id="VerifyReadyDlgRemoveTitle">{\DittoRsHeading}Remove DittoRs  卸载 DittoRs</String>
+  <String Id="VerifyReadyDlgRemoveText">{\DittoRsBody}Remove DittoRs, shortcuts and the startup entry. Your history, settings and vault will be kept.&#13;&#10;&#13;&#10;卸载程序并移除快捷方式和自启项。保留历史、设置和保险库。</String>
+  <String Id="ExitDialogTitle">{\DittoRsHeading}Setup complete  操作完成</String>
+  <String Id="ExitDialogDescription">{\DittoRsBody}Click Finish to close.  点击 Finish 退出向导。</String>
+  <String Id="Launch">Launch DittoRs  立即启动 DittoRs</String>
 </WixLocalization>

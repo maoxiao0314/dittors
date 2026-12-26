@@ -1,7 +1,7 @@
 # Windows PowerShell 5.1, inside the disposable sandbox only.
 $ErrorActionPreference = 'Stop'
 if ($env:USERNAME -ne 'WDAGUtilityAccount' -or $PSScriptRoot -ne 'C:\Kit') { throw 'Sandbox only.' }
-function Log($message) { Add-Content C:\Report\test.log "$message" }
+function Log($message) { Add-Content C:\Report\test.log "$message" -Encoding UTF8 }
 function Install($stage, $options) {
     $p = Start-Process msiexec.exe -PassThru -ArgumentList "$options /qn /norestart /l*v C:\$stage.log"
     if (!$p.WaitForExit(15000)) {
@@ -30,13 +30,20 @@ public static class MsiInput {
     [DllImport("user32.dll")] public static extern void mouse_event(int flags,int x,int y,int data,int extra);
 }
 '@
-    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing
     $wizard = Start-Process msiexec.exe -PassThru -ArgumentList '/i C:\new.msi /norestart /l*v C:\wizard.log'
     $root = [Windows.Automation.AutomationElement]::RootElement
     $matchProcess = New-Object Windows.Automation.PropertyCondition(
         [Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$wizard.Id)
     foreach ($page in @('Welcome', 'License', 'Destination', 'Options', 'Ready', 'Finish')) {
         $button = switch ($page) { 'Ready' {'Install'} 'Finish' {'Finish'} default {'Next'} }
+        $marker = switch ($page) {
+            'License' {'^I accept the terms'}
+            'Destination' {'^Install DittoRs to'}
+            'Options' {'^Create a desktop shortcut'}
+            'Finish' {'^Launch DittoRs'}
+            default {'^' + $button + '$'}
+        }
         $deadline = [DateTime]::UtcNow.AddMinutes(5)
         do {
             if ($wizard.HasExited -or [DateTime]::UtcNow -gt $deadline) { throw "Wizard stopped on $page" }
@@ -44,8 +51,20 @@ public static class MsiInput {
             $dialog = $root.FindFirst([Windows.Automation.TreeScope]::Children, $matchProcess)
             if (!$dialog) { continue }
             $controls = $dialog.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+            # Adjacent pages reuse Next while the installer validates the selected directory.
+            if (!($controls | Where-Object { $_.Current.Name -match $marker })) { continue }
             $next = $controls | Where-Object { $_.Current.Name -eq $button } | Select-Object -First 1
         } until ($next)
+        $bounds = $dialog.Current.BoundingRectangle
+        $image = New-Object Drawing.Bitmap([int]$bounds.Width, [int]$bounds.Height)
+        $graphics = [Drawing.Graphics]::FromImage($image)
+        try {
+            $graphics.CopyFromScreen([int]$bounds.X, [int]$bounds.Y, 0, 0, $image.Size)
+            $image.Save("C:\Report\$page.png", [Drawing.Imaging.ImageFormat]::Png)
+        } finally {
+            $graphics.Dispose()
+            $image.Dispose()
+        }
         $checks = @($controls | Where-Object { $_.Current.Name -match '^(I accept the terms|Create a desktop shortcut|Start DittoRs when|Launch DittoRs)' })
         Log "Wizard $page $($next.Current.Name) $($checks.ForEach({$_.Current.Name}) -join ', ')"
         $expected = switch ($page) { 'License' {1} 'Options' {2} 'Finish' {1} default {0} }
@@ -89,6 +108,7 @@ function Assert-Removed {
     Log "After uninstall: $stats"
 }
 try {
+    Log "Starting MSI checks"
     Set-Location C:\
     Copy-Item C:\Kit\*.msi C:\
     $app = "$env:LOCALAPPDATA\Programs\DittoRS"

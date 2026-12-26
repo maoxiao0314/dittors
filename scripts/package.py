@@ -14,6 +14,7 @@ from urllib.parse import quote, unquote, urlsplit
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
+MSI_ASSETS = ("dittors.ico", "installer-banner.bmp", "installer-dialog.bmp")
 
 
 def license_rtf(text: str) -> str:
@@ -136,7 +137,8 @@ def main() -> None:
             license_text = (stage / "LICENSE").read_text(encoding="ascii")
             (stage / "License.rtf").write_text(license_rtf(license_text), encoding="ascii")
             (stage / "assets").mkdir()
-            shutil.copyfile(ROOT / "assets/dittors.ico", stage / "assets/dittors.ico")
+            for asset in MSI_ASSETS:
+                shutil.copyfile(ROOT / "assets" / asset, stage / "assets" / asset)
             wix = Path(os.environ["WIX"]) / "bin" if os.environ.get("WIX") else Path()
 
         artifacts = []

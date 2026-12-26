@@ -144,7 +144,19 @@ class PackageTest(unittest.TestCase):
         self.assertIn("WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed", launch.text)
         self.assertEqual(product.find(".//{*}Shortcut[@Id='Uninstall']").get("Arguments"), "/x [ProductCode]")
         self.assertFalse(product.findall(".//{*}RemoveFile"))
+        for key, height in (("WixUIBannerBmp", 58), ("WixUIDialogBmp", 312)):
+            asset = product.find(f"{{*}}WixVariable[@Id='{key}']").get("Value")
+            self.assertIn(Path(asset).name, package.MSI_ASSETS)
+            bmp = (ROOT / asset).read_bytes()
+            self.assertEqual(bmp[:2], b"BM")
+            self.assertEqual(int.from_bytes(bmp[18:22], "little"), 493)
+            self.assertEqual(int.from_bytes(bmp[22:26], "little"), height)
         messages = ET.parse(ROOT / "scripts/dittors.wxl")
+        for key in ("WelcomeDlgTitle", "LicenseAgreementDlgLicenseAcceptedCheckBox",
+                    "InstallDirDlgTitle", "OptionsTitle", "Desktop", "Startup", "DataKept", "Launch"):
+            text = messages.find(f"{{*}}String[@Id='{key}']").text
+            self.assertRegex(text, "[一-鿿]")
+            text.encode("gbk")
         self.assertIn("will be kept", messages.find("{*}String[@Id='VerifyReadyDlgRemoveText']").text)
         self.assertEqual(package.license_rtf("a{b}\\c\nd").split("18 ")[1], r"a\{b\}\\c\par" + "\nd}")
 
@@ -649,7 +661,8 @@ class PackageTest(unittest.TestCase):
             if os.environ.get("WIX") or shutil.which("candle.exe"):
                 for name in ("dittors.wxs", "dittors.wxl"):
                     shutil.copyfile(ROOT / "scripts" / name, script.with_name(name))
-                shutil.copyfile(ROOT / "assets/dittors.ico", root / "assets/dittors.ico")
+                for asset in package.MSI_ASSETS:
+                    shutil.copyfile(ROOT / "assets" / asset, root / "assets" / asset)
                 subprocess.run([sys.executable, str(script)], check=True)
                 msi = dist / f"DittoRs-{version}-windows-x64.msi"
                 with msi.open("rb") as installer:
