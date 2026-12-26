@@ -21,6 +21,7 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 from zipfile import ZipFile
 
+import check_docs
 import package
 import package_macos
 
@@ -38,6 +39,43 @@ def links(markdown):
 
 
 class PackageTest(unittest.TestCase):
+    def test_markdown_paths_fragments_and_reference_definitions(self):
+        contents = {
+            "README.md": (
+                "# Overview\n## 快速 `开始`\n## 快速 开始\n"
+                "[setup](#快速-开始-1) [file](src.rs#L1-L2) [local][Guide]\n"
+                '[guide]: <docs/Help page.md#%E8%AF%B4%E6%98%8E> "Read more"\n'
+                '![img](a.png) <source srcset="a.png 1x, b.png 2x">\n'
+                "`[mask][none]`\n```md\n# Hidden\n[missing](missing)\n```\n"
+            ),
+            "docs/Help page.md": "# 说明\n[home](../README.md#overview)\n",
+            "src.rs": "a\nb\n",
+            "a.png": "",
+            "b.png": "",
+        }
+        with patch("builtins.print"):
+            self.assertEqual(check_docs.check("test", contents, contents.__getitem__), 0)
+            contents["README.md"] += (
+                "[case](A.png) [hidden](#hidden) [range](src.rs#L3) [no][definition]\n"
+            )
+            contents.pop("b.png")
+            self.assertEqual(check_docs.check("test", contents, contents.__getitem__), 5)
+
+    @unittest.skipUnless((ROOT / ".git").exists(), "requires a Git checkout")
+    def test_checkout_document_links(self):
+        files, read = check_docs.repo_files(None)
+        self.assertEqual(check_docs.check("checkout", files, read), 0)
+
+    def test_package_resolves_only_the_current_tag_against_source(self):
+        docs = {"docs/Guide.md": "# Rebuild\n"}
+        repo = "https://github.com/a/b/blob/"
+        remote = ((repo + "v1/",), docs, docs.__getitem__)
+        packed = {"README.md": f"[current]({repo}v1/docs/Guide.md#rebuild) [old]({repo}v0/archive.md)"}
+        with patch("builtins.print"):
+            self.assertEqual(check_docs.check("package", packed, packed.__getitem__, remote), 0)
+            packed["README.md"] += f" [broken]({repo}v1/docs/Guide.md#missing) [unshipped](docs/Guide.md)"
+            self.assertEqual(check_docs.check("package", packed, packed.__getitem__, remote), 2)
+
     def test_scoop_uses_the_portable_profile(self):
         manifest = json.loads((ROOT / "bucket/dittors.json").read_text())
         self.assertEqual(manifest["homepage"], "https://github.com/maoxiao0314/DittoRs")
@@ -129,6 +167,24 @@ class PackageTest(unittest.TestCase):
                     if target.startswith("assets/screenshots/"):
                         base = f"https://raw.githubusercontent.com/maoxiao0314/DittoRs/{tag}/"
                     self.assertEqual(after, base + target + before[len(url.path):])
+
+    def test_rewrite_preserves_examples_and_rewrites_references(self):
+        source = (
+            "Use `[example](missing.md)` or [the guide][guide].\n"
+            "~~~md\n[example](gone.md)\n~~~\n"
+            '[guide]: <docs/my guide.md#中文> "Title"\n'
+            "![preview](assets/screenshots/demo.gif)\n"
+            "[local](README_zh.md#安装)\n"
+        )
+        with tempfile.TemporaryDirectory() as directory, patch.object(package, "ROOT", Path(directory)):
+            root = Path(directory)
+            stage = root / "out"
+            stage.mkdir()
+            (root / "README.md").write_text(source, encoding="utf-8")
+            package.stage_markdown("README.md", stage, ("README_zh.md",), "https://github.com/a/b", "v1")
+            self.assertEqual((stage / "README.md").read_text(encoding="utf-8"), source.replace(
+                "docs/my guide.md", "https://github.com/a/b/blob/v1/docs/my%20guide.md"
+            ).replace("assets/screenshots/", "https://raw.githubusercontent.com/a/b/v1/assets/screenshots/"))
 
     def test_release_document_links_in_zip_and_installer(self):
         with (ROOT / "Cargo.toml").open("rb") as manifest:

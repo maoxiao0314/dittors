@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import tomllib
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlsplit
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,24 +30,50 @@ def write_checksum(artifact: Path) -> bytes:
     return line
 
 
+BLOCKS = re.compile(r"^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[ \t]*$|\Z)|<!--.*?-->", re.M | re.S)
+INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)")
+LINKS = re.compile(
+    r"(?:\]\(\s*|^ {0,3}\[[^\]\n]+\]:\s+)(?:<(?P<angle>[^>\n]+)>|(?P<link>(?:[^\s()<>]|\([^()\s]*\))+))"
+    r"""|\b(?P<attr>href|src|srcset)\s*=\s*["'](?P<html>[^"'\n]+)["']""",
+    re.M | re.I,
+)
+
+
+def markdown_prose(text: str) -> str:
+    """Mask comments and code examples while preserving source offsets."""
+    text = BLOCKS.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), text)
+    return INLINE_CODE.sub(lambda m: " " * len(m[0]), text)
+
+
+def link_spans(prose: str):
+    for match in LINKS.finditer(prose):
+        if (match["attr"] or "").lower() == "srcset":
+            start = match.start("html")
+            for item in re.finditer(r"(?:^|,)\s*([^\s,]+)", match["html"]):
+                yield start + item.start(1), start + item.end(1)
+        else:
+            yield match.span(match.lastgroup)
+
+
 def stage_markdown(path: str, stage: Path, files: tuple[str, ...], repo: str, tag: str) -> None:
-    def rewrite(match: re.Match[str]) -> str:
-        prefix, link = match.groups()
+    source = (ROOT / path).read_text(encoding="utf-8")
+    chunks = []
+    last = 0
+    for start, end in link_spans(markdown_prose(source)):
+        link = source[start:end]
         url = urlsplit(link)
         if url.scheme or url.netloc or not url.path:
-            return match[0]
-        target = posixpath.normpath(posixpath.join(posixpath.dirname(path), url.path))
+            continue
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(path), unquote(url.path)))
         if target in files:
-            return match[0]
+            continue
         base = f"{repo}/blob/{tag}/"
         if target.startswith("assets/screenshots/"):
             slug = repo.removeprefix("https://github.com/")
             base = f"https://raw.githubusercontent.com/{slug}/{tag}/"
-        return prefix + base + target + link[len(url.path):]
-
-    links = r"""(\]\(|(?:src|srcset|href)=["']|^\[[^\]]+\]:\s+)([^\s)"']+)"""
-    source = (ROOT / path).read_text(encoding="utf-8")
-    text = re.sub(links, rewrite, source, flags=re.MULTILINE)
+        chunks.extend((source[last:start], base + quote(target) + link[len(url.path):]))
+        last = end
+    text = "".join(chunks) + source[last:]
     (stage / path).write_text(text, encoding="utf-8", newline="\n")
 
 
