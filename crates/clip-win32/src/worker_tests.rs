@@ -126,6 +126,25 @@ fn full_private_queue_rejects_without_falling_back_to_history() {
 }
 
 #[test]
+fn burst_counter_ignores_normal_formats_pause_and_backward_sequences() {
+    let mut watch = SequenceWatch {
+        generation: Some(0),
+        last: 20,
+        bursts: 0,
+    };
+    assert_eq!(watch.observe(Some(0), 21, 26), None);
+    assert_eq!(watch.observe(Some(0), 26, 26), None);
+    assert_eq!(watch.observe(Some(0), 29, 83), Some(1));
+    assert_eq!(watch.observe(Some(0), 29, 83), None);
+    assert_eq!(watch.observe(Some(0), 140, 140), Some(2));
+    assert_eq!(watch.observe(Some(2), 310, 310), None);
+    assert_eq!(watch.observe(Some(2), 7, 7), None);
+    assert_eq!(watch.observe(Some(2), 8, 0), None);
+    assert_eq!(watch.observe(None, 8, 92), None);
+    assert_eq!(watch.observe(Some(3), u32::MAX - 30, 14), Some(3));
+}
+
+#[test]
 fn backpressure_budget_is_per_sequence_and_capture_generation() {
     let mut pressure = Backpressure::default();
     for _ in 0..20 {

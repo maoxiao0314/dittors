@@ -652,6 +652,38 @@ fn frequent_fts_pages_preserve_the_same_ranking_and_counts_as_filters() -> Resul
 }
 
 #[test]
+fn multi_file_summary_counts_beyond_preview_and_hover_matches_full_paths() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Store::open(dir.path())?;
+    let mut item = ClipItem::text("custom file title");
+    item.primary_kind = FormatKind::Files;
+    item.file_paths = vec![
+        format!(r"C:\{}\test note.txt", "dir".repeat(58)),
+        "/home/example/README.md".into(),
+        "/demo/合同.pdf".into(),
+    ];
+    let paths = item.file_paths.join("\n");
+    let id = db.insert_batch(&[item])?[0];
+    let reader = db.reader()?;
+    let page = reader.history_in(&Query::default(), &Scope::default(), 0, 1)?;
+    assert_eq!(
+        page[0].preview,
+        ClipLabel::Files {
+            first: "test note.txt".into(),
+            count: 3
+        }
+    );
+    assert_eq!(reader.selected_paths(reader.key(id)?)?, paths);
+    assert_eq!(reader.details(id)?.text, paths);
+    assert!(
+        reader
+            .selected_paths(ReplayKey::default().with_id(id))
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn history_uses_image_dimensions_and_first_file_when_text_is_empty() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut store = Store::open(dir.path())?;
@@ -673,7 +705,13 @@ fn history_uses_image_dimensions_and_first_file_when_text_is_empty() -> Result<(
     );
     assert_eq!(page[0].kind, FormatKind::Image);
     let page = reader.history_in(&Query::parse("file:二").unwrap(), &scope, 0, 1)?;
-    assert_eq!(page[0].preview, ClipLabel::Text("一.txt".into()));
+    assert_eq!(
+        page[0].preview,
+        ClipLabel::Files {
+            first: "一.txt".into(),
+            count: 2
+        }
+    );
     assert_eq!(store.load(inserted[1])?.file_paths, ["一.txt", "二.txt"]);
     Ok(())
 }

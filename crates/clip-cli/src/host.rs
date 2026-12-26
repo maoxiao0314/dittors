@@ -349,6 +349,9 @@ pub fn watch(
                 last = None;
                 let _ = writeln!(io::stderr(), "warning={error}");
             }
+            Event::ClipboardBursts(count) => {
+                writeln!(io::stdout(), "clipboard_sequence_bursts={count}")?
+            }
             Event::CaptureOversize => writeln!(io::stdout(), "capture_oversize")?,
             Event::Recovered(reason) => writeln!(io::stdout(), "recovered reason={reason}")?,
             Event::Paused(paused) => writeln!(io::stdout(), "paused={paused}")?,

@@ -180,6 +180,11 @@ impl QuickPasteWindow {
                         depth: *depth + 1,
                     });
                 }
+                rows.push(entry(
+                    tr::new_group,
+                    &self.key_label(clip_platform::Shortcut::New),
+                    New,
+                ));
             }
             M::Special => {
                 for (index, (label, step)) in TRANSFORMS.into_iter().enumerate() {
@@ -342,6 +347,13 @@ impl QuickPasteWindow {
     }
 
     pub(super) fn panel_key(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Cx) {
+        if matches!(&self.panel, Some(Panel::Menu(menu)) if matches!(menu.kind, MenuKind::Browse | MenuKind::MoveItems | MenuKind::MoveGroup))
+            && super::shortcut(&self.config, &key.key, key.modifiers) == Some(Command::New)
+        {
+            cx.stop_propagation();
+            window.prevent_default();
+            return self.execute(Command::New, window, cx);
+        }
         let key = key.key.as_str();
         if let Some(Panel::Form(field, _)) = &self.panel
             && !field.deleting()

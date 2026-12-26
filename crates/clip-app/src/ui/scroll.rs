@@ -9,20 +9,24 @@ use std::{
 pub trait ScrollableElement {
     fn overflow_scrollbar(self) -> Stateful<Div>;
     fn overflow_y_scrollbar(self) -> Stateful<Div>;
+    fn preview_scrollbar(self) -> Stateful<Div>;
 }
 
 impl ScrollableElement for Stateful<Div> {
     fn overflow_scrollbar(self) -> Stateful<Div> {
-        viewport(self, true)
+        viewport(self, true, false)
     }
     fn overflow_y_scrollbar(self) -> Stateful<Div> {
-        viewport(self, false)
+        viewport(self, false, false)
+    }
+    fn preview_scrollbar(self) -> Stateful<Div> {
+        viewport(self, false, true)
     }
 }
 
 // Keep each preview or settings tab's layout constraints on the viewport.
 // The inner content must be free to grow beyond it on the scrolling axes.
-fn viewport(mut content: Stateful<Div>, horizontal: bool) -> Stateful<Div> {
+fn viewport(mut content: Stateful<Div>, horizontal: bool, persistent: bool) -> Stateful<Div> {
     let id = Element::id(&content).unwrap_or_else(|| "scroll".into());
     let mut frame = div().id((id, "viewport")).relative().overflow_hidden();
     let layout = content.style();
@@ -36,6 +40,7 @@ fn viewport(mut content: Stateful<Div>, horizontal: bool) -> Stateful<Div> {
     frame.child(Area {
         content,
         horizontal,
+        persistent,
     })
 }
 
@@ -43,6 +48,7 @@ fn viewport(mut content: Stateful<Div>, horizontal: bool) -> Stateful<Div> {
 struct Area {
     content: Stateful<Div>,
     horizontal: bool,
+    persistent: bool,
 }
 
 impl RenderOnce for Area {
@@ -63,6 +69,7 @@ impl RenderOnce for Area {
             .child(Scrollbar {
                 handle: handle.clone(),
                 horizontal: self.horizontal,
+                persistent: self.persistent,
             })
     }
 }
@@ -71,6 +78,7 @@ impl RenderOnce for Area {
 pub struct Scrollbar {
     handle: ScrollHandle,
     horizontal: bool,
+    persistent: bool,
 }
 
 impl Scrollbar {
@@ -78,6 +86,7 @@ impl Scrollbar {
         Self {
             handle: list.0.borrow().base_handle.clone(),
             horizontal: false,
+            persistent: false,
         }
     }
 }
@@ -199,6 +208,10 @@ impl Track {
     }
 }
 
+fn more_below(limit: Pixels, offset: Pixels) -> bool {
+    limit + offset > px(1.)
+}
+
 impl RenderOnce for Scrollbar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window
@@ -206,10 +219,11 @@ impl RenderOnce for Scrollbar {
             .read(cx)
             .clone();
         let handle = self.handle;
+        let preview = self.persistent;
         canvas(
             move |_, window, cx| {
                 let offset = handle.offset();
-                let visible = state.visible(offset, window, cx);
+                let visible = self.persistent || state.visible(offset, window, cx);
                 let tracks = [Axis::Vertical, Axis::Horizontal].map(|axis| {
                     if axis == Axis::Horizontal && !self.horizontal {
                         return None;
@@ -238,8 +252,27 @@ impl RenderOnce for Scrollbar {
                 }
                 Some((tracks, visible, state, handle))
             },
-            |_, paint, window, cx| {
+            move |_, paint, window, cx| {
                 if let Some((tracks, visible, state, handle)) = paint {
+                    if preview && more_below(handle.max_offset().y, handle.offset().y) {
+                        // Fade the clipped text at the viewport edge. Keep the scrollbar and
+                        // the last line at the end of the document fully visible.
+                        let bounds = handle.bounds();
+                        let height = px(24.).min(bounds.size.height / 4.);
+                        let edge = Bounds::new(
+                            point(bounds.left(), bounds.bottom() - height),
+                            size(bounds.size.width, height),
+                        );
+                        let surface = cx.theme().muted;
+                        window.paint_quad(fill(
+                            edge,
+                            linear_gradient(
+                                180.,
+                                linear_color_stop(surface.opacity(0.), 0.),
+                                linear_color_stop(surface, 0.65),
+                            ),
+                        ));
+                    }
                     for (track, hitbox) in tracks.into_iter().flatten() {
                         track.paint(hitbox, visible, state.clone(), handle.clone(), window, cx);
                     }
@@ -383,6 +416,15 @@ impl Track {
 mod tests {
     use super::{Track, WIDTH};
     use gpui_kit::{Along, Axis, Bounds, Point, point, px, size};
+
+    #[test]
+    fn preview_overflow_hint_clears_at_the_last_line() {
+        assert!(!super::more_below(px(0.), px(0.)));
+        assert!(super::more_below(px(100.), px(0.)));
+        assert!(super::more_below(px(100.), px(-76.)));
+        assert!(!super::more_below(px(100.), px(-99.5)));
+        assert!(!super::more_below(px(100.), px(-100.)));
+    }
 
     #[test]
     fn thumb_tracks_offsets_on_each_axis_and_clamps_outside_drags() {

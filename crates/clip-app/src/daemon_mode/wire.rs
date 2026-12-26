@@ -78,6 +78,9 @@ pub const RECOGNITION: [Recognition; 3] = [
     Recognition::Copy,
 ];
 
+pub const UPDATE_CHECKING: u8 = 50;
+pub const UPDATE_FAILED: u8 = 51;
+pub const UPDATE_CURRENT: u8 = 52;
 pub const REPLY: u8 = 64;
 
 pub fn invalid() -> io::Error {

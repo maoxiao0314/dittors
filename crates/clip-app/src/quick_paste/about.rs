@@ -126,11 +126,32 @@ impl QuickPasteWindow {
                         self.config.check_for_updates,
                     ))
                     .child(hint(a::network(), cx))
-                    .child(row().child(button(a::check(), cx).on_click(cx.listener(
-                        |v, _, _, _| {
-                            let _ = v.ui.try_send(Message::System(Event::CheckUpdates));
-                        },
-                    ))))
+                    .child(row().child(match self.update_status {
+                        Some(updates::Status::Checking) => {
+                            hint(a::checking(), cx).into_any_element()
+                        }
+                        status => {
+                            let label = if status == Some(updates::Status::Failed) {
+                                a::retry_check()
+                            } else {
+                                a::check()
+                            };
+                            button(label, cx)
+                                .on_click(cx.listener(|v, _, _, _| {
+                                    let _ = v.ui.try_send(Message::System(Event::CheckUpdates));
+                                }))
+                                .into_any_element()
+                        }
+                    }))
+                    .when(self.portable, |d| {
+                        d.child(hint(a::portable(), cx)).child(row().child(
+                            button(a::release(), cx).on_click(|_, _, cx| {
+                                cx.open_url(
+                                    "https://github.com/maoxiao0314/DittoRs/releases/latest",
+                                );
+                            }),
+                        ))
+                    })
                     .when(copy && !UPGRADE.is_empty(), |d| {
                         d.child(
                             row()

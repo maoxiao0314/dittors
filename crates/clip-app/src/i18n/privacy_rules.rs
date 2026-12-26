@@ -9,7 +9,7 @@ clip_core::messages! {
     api_keys => "API keys", "API 密钥";
     api_help => "Recognized prefixes include sk-, ghp_, AKIA and xoxb-.", "检测 sk-、ghp_、AKIA、xoxb- 等已知前缀。";
     passwords => "Passwords and connection strings", "密码赋值与连接串";
-    password_help => "Assignments such as PGPASSWORD=… or URLs with a password.", "检测 PGPASSWORD=… 等配置赋值或含密码的网址。";
+    password_help => "Fields such as password: …, api_key=… and URLs with a password.", "检测密码：…、api_key=… 等字段及含密码的网址。";
     tokens => "Authorization tokens", "授权令牌";
     token_help => "Bearer credentials and JWTs starting with eyJ.", "检测 Bearer 凭据与以 eyJ 开头的 JWT。";
     entropy => "High-entropy strings", "高熵随机密钥";

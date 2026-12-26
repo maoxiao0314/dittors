@@ -1098,7 +1098,7 @@ impl Reader {
             scope,
             (offset, limit),
             "c.id, c.primary_kind, substr(c.preview_text,1,160), c.source_app, c.is_sticky,
-             c.last_used_at_ms, c.image_width, c.image_height, substr(c.file_paths,1,160),
+             c.last_used_at_ms, c.image_width, c.image_height, c.file_paths,
              c.group_id, c.quick_paste_key, c.custom_hotkey, c.dont_auto_delete",
             |row| {
                 let kind = kind(&row.get::<_, String>(1)?);
@@ -1108,13 +1108,21 @@ impl Reader {
                         .get::<_, Option<u32>>(6)?
                         .zip(row.get(7)?)
                         .map_or(ClipLabel::Kind(kind), |(w, h)| ClipLabel::Image(w, h)),
-                    (FormatKind::Files, "") => row
-                        .get::<_, String>(8)?
-                        .lines()
-                        .next()
-                        .map_or(ClipLabel::Kind(kind), |path| {
-                            ClipLabel::Text(path.to_owned())
-                        }),
+                    (FormatKind::Files, _) => {
+                        let paths = row.get::<_, String>(8)?;
+                        let mut lines = paths.lines();
+                        match lines.next() {
+                            Some(path) => {
+                                let first = path.rsplit(['/', '\\']).next().unwrap_or(path);
+                                ClipLabel::Files {
+                                    first: first.chars().take(160).collect(),
+                                    count: 1 + lines.count(),
+                                }
+                            }
+                            None if text.is_empty() => ClipLabel::Kind(kind),
+                            None => ClipLabel::Text(text),
+                        }
+                    }
                     (_, "") => ClipLabel::Kind(kind),
                     (_, text) => {
                         let mut collapsed = String::with_capacity(text.len());

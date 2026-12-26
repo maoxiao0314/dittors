@@ -114,10 +114,10 @@ impl BackendDaemon {
         media: &crate::media::Media,
         key: clip_store::ReplayKey,
         how: crate::media::Recognition,
-        policy: clip_core::privacy::SensitivePolicy,
+        config: &clip_platform::Config,
     ) -> Result<()> {
         match self {
-            Self::Local(_) => media.recognize_selected(key, how, policy),
+            Self::Local(_) => media.recognize_selected(key, how, config),
             Self::Remote(r) => {
                 let mut f = frame(OCR);
                 number(&mut f, key.id as u64);
@@ -361,6 +361,19 @@ impl Incoming {
                     .as_ref()
                     .unwrap_or(&self.ui)
                     .try_send(Message::WorkerStopped)
+                    .map_err(|_| Error::Stopped);
+            }
+            UPDATE_CHECKING | UPDATE_FAILED | UPDATE_CURRENT => {
+                use crate::updates::Status;
+                end(body)?;
+                let status = match op {
+                    UPDATE_CHECKING => Status::Checking,
+                    UPDATE_FAILED => Status::Failed,
+                    _ => Status::Current,
+                };
+                return self
+                    .ui
+                    .try_send(Message::UpdateStatus(status))
                     .map_err(|_| Error::Stopped);
             }
             NOTICE | HOTKEY_CONFLICT | AVAILABLE => {

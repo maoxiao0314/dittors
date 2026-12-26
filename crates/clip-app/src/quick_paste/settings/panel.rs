@@ -51,7 +51,7 @@ pub(super) fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-fn control_base(id: &'static str) -> Stateful<Div> {
+fn control_base(id: impl Into<ElementId>) -> Stateful<Div> {
     h_flex()
         .id(id)
         .flex_none()
@@ -81,7 +81,7 @@ pub(super) fn track(cx: &App) -> Div {
         .bg(cx.theme().muted)
 }
 
-pub(super) fn segment(id: &'static str, selected: bool, cx: &App) -> Stateful<Div> {
+pub(super) fn segment(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<Div> {
     let t = cx.theme();
     control_base(id)
         .px(px(8.))
@@ -452,6 +452,20 @@ impl QuickPasteWindow {
                 panel.child(
                     group(IconName::Frame, t::ocr(), cx)
                         .child(setting!(cx, c, ocr_auto, ocr_enabled))
+                        .when(cfg!(windows), |group| {
+                            let langs = std::iter::once("auto").chain(self.ocr_languages.iter().map(String::as_str));
+                            group.child(row().child(t::ocr_language()).child(track(cx).children(
+                                langs.enumerate().map(|(i, tag)| {
+                                    let selected = c.ocr_language.eq_ignore_ascii_case(tag);
+                                    let choice = tag.to_owned();
+                                    segment(("ocr-language", i), selected, cx)
+                                        .child(if tag == "auto" { t::auto() } else { tag }.to_owned())
+                                        .on_click(cx.listener(move |this, _, _, _| {
+                                            this.change_preference(Change::Text(fields::ocr_language(), choice.clone()));
+                                        }))
+                                })
+                            ))).when(self.active_ocr_language().is_none(), |d| d.child(hint(t::ocr_unavailable(), cx)))
+                        })
                         .child(hint(t::ocr_help(), cx)),
                 )
             })

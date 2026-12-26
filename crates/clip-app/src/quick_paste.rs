@@ -133,6 +133,7 @@ enum Choice {
 
 pub struct QuickPasteWindow {
     pub config: clip_platform::Config,
+    ocr_languages: Vec<String>,
     regions: regions::Regions,
     debounce: search::Debounce,
     thumbs: crate::media::Thumbnails,
@@ -140,6 +141,9 @@ pub struct QuickPasteWindow {
     pub migration: crate::onboarding::Migration,
     pub welcome: bool,
     pub update_available: Option<String>,
+    pub update_status: Option<crate::updates::Status>,
+    portable: bool,
+    toast_kind: crate::overlay::Toast,
     pub hotkey_conflict: Option<String>,
     modal: FocusHandle,
     refresh_pending: bool,
@@ -201,6 +205,10 @@ pub struct QuickPasteWindow {
 }
 
 impl QuickPasteWindow {
+    pub(crate) fn active_ocr_language(&self) -> Option<&str> {
+        self.config.active_ocr_language(&self.ocr_languages)
+    }
+
     pub fn new(
         search: Search,
         groups: Vec<Group>,
@@ -212,7 +220,25 @@ impl QuickPasteWindow {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t::search()));
         let editor = cx.new(|cx| InputState::new(window, cx));
         let subscriptions = Self::observe(&input, &ui, window, cx);
+        if crate::capabilities().offline_ocr {
+            cx.spawn(async move |view, cx| {
+                let languages = cx
+                    .background_executor()
+                    .spawn(async {
+                        <crate::Host as clip_platform::Desktop>::installed_languages()
+                            .unwrap_or_default()
+                    })
+                    .await;
+                let _ = view.update(cx, |view, cx| {
+                    view.ocr_languages = languages;
+                    view.regions.preview(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         let mut this = Self {
+            ocr_languages: Vec::new(),
             preview_open: config.preview,
             regions: regions::Regions::new(cx),
             debounce: Default::default(),
@@ -224,6 +250,9 @@ impl QuickPasteWindow {
             refresh_pending: false,
             welcome: false,
             update_available: None,
+            update_status: None,
+            portable: std::env::current_exe().is_ok_and(|path| crate::updates::portable(&path)),
+            toast_kind: crate::overlay::Toast::Success,
             hotkey_conflict: None,
             toast_timeout: None,
             search_error: None,
@@ -476,8 +505,16 @@ impl QuickPasteWindow {
     }
 
     pub fn status(&mut self, text: String, cx: &mut Cx) {
-        self.error = None;
-        self.notice = Some(text);
+        self.feedback(text, crate::overlay::Toast::Success, cx);
+    }
+
+    pub fn feedback(&mut self, text: String, kind: crate::overlay::Toast, cx: &mut Cx) {
+        self.toast_kind = kind;
+        (self.notice, self.error) = if kind == crate::overlay::Toast::Warning {
+            (None, Some(text))
+        } else {
+            (Some(text), None)
+        };
         self.expire_toast(cx);
     }
 
@@ -617,9 +654,7 @@ impl QuickPasteWindow {
     }
 
     pub fn warn(&mut self, error: String, cx: &mut Cx) {
-        self.notice = None;
-        self.error = Some(error);
-        self.expire_toast(cx);
+        self.feedback(error, crate::overlay::Toast::Warning, cx);
     }
 
     fn row_height(&self) -> f32 {
@@ -975,7 +1010,7 @@ impl Render for QuickPasteWindow {
                         this.clear_toast();
                         cx.notify();
                     }))
-                    .child(crate::overlay::toast(text, self.error.is_some(), cx))
+                    .child(crate::overlay::toast(text, self.toast_kind, cx))
                     .with_animation("notice", design::transition(), |el, progress| {
                         el.opacity(0.55 + progress * 0.45)
                     }),

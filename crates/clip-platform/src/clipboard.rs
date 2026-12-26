@@ -196,6 +196,8 @@ pub enum ClipboardCopy {
 pub enum Event<H: Desktop> {
     Configured(Option<u64>, Box<Config>),
     CaptureOversize,
+    /// Count of unusually large sequence jumps, not a count of lost items.
+    ClipboardBursts(u64),
     SessionLocked,
     Captured {
         sequence: u32,

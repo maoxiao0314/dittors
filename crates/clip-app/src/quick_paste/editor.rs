@@ -13,6 +13,7 @@ use zeroize::Zeroizing;
 
 pub(super) struct TextEdit {
     id: i64,
+    ocr: Option<clip_store::ReplayKey>,
     pub(super) input: Option<Entity<TextareaState>>,
     original: String,
     pub(super) confirm: Option<Subscription>,
@@ -51,6 +52,32 @@ impl QuickPasteWindow {
         } else {
             self.warn(t::select_image().into(), cx);
         }
+    }
+
+    pub(super) fn edit_ocr(&mut self, window: &mut Window, cx: &mut Cx) {
+        let Some(row) = self
+            .get(self.selected)
+            .filter(|r| r.kind == FormatKind::Image)
+        else {
+            return;
+        };
+        let Some(preview) = self.preview.as_ref().filter(|p| p.id == row.id) else {
+            return;
+        };
+        let original = preview.ocr_text().to_owned();
+        let input = cx.new(|cx| TextareaState::new(window, cx).default_value(original.clone()));
+        self.text_edit = Some(TextEdit {
+            id: row.id,
+            ocr: Some(row.replay),
+            input: Some(input),
+            original,
+            confirm: None,
+            pending: None,
+        });
+        self.clear_toast();
+        self.thumbs.retain_rows([], &self.ui, window, cx, false);
+        self.selection.clear(self.selected);
+        self.focus_text_edit(window, cx);
     }
 
     pub(super) fn edit_text(&mut self, window: &mut Window, cx: &mut Cx) {
@@ -92,6 +119,7 @@ impl QuickPasteWindow {
         self.thumbs.retain_rows([], &self.ui, window, cx, false);
         self.text_edit = Some(TextEdit {
             id,
+            ocr: None,
             input: None,
             original: String::new(),
             confirm: None,
@@ -180,12 +208,15 @@ impl QuickPasteWindow {
         edit.confirm = None;
         let text = Zeroizing::new(input.read(cx).text().to_string());
         let (reply, result) = async_channel::bounded(1);
-        let _ = self.ui.try_send(Message::Edit(Edit::SaveText(
-            edit.id,
-            text,
-            action == Action::SaveAs,
-            reply,
-        )));
+        let command = if let Some(key) = edit.ocr {
+            if action == Action::SaveAs {
+                return;
+            }
+            Edit::CorrectOcr(key, edit.original.clone(), text, reply)
+        } else {
+            Edit::SaveText(edit.id, text, action == Action::SaveAs, reply)
+        };
+        let _ = self.ui.try_send(Message::Edit(command));
         edit.pending = Some(cx.spawn_in(window, async move |view, cx| {
             let response = receive(result).await;
             let _ = view.update_in(cx, |this, window, cx| {
@@ -227,9 +258,11 @@ impl QuickPasteWindow {
             };
             footer = footer.child(button(cancel, style, Action::Cancel));
             if !busy {
-                footer = footer
-                    .child(button(tr::save_as(), ButtonStyle::Normal, Action::SaveAs))
-                    .child(button(t::popup::save(), ButtonStyle::Primary, Action::Save));
+                if edit.ocr.is_none() {
+                    footer =
+                        footer.child(button(tr::save_as(), ButtonStyle::Normal, Action::SaveAs));
+                }
+                footer = footer.child(button(t::popup::save(), ButtonStyle::Primary, Action::Save));
             }
         }
         let body = div()
@@ -253,7 +286,11 @@ impl QuickPasteWindow {
                     .window_control_area(WindowControlArea::Drag)
                     .text_size(px(16.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(tr::edit_text()),
+                    .child(if edit.ocr.is_some() {
+                        tr::edit_ocr()
+                    } else {
+                        tr::edit_text()
+                    }),
             )
             .child(
                 div()
@@ -264,6 +301,8 @@ impl QuickPasteWindow {
                     .text_color(cx.theme().muted_foreground)
                     .child(if edit.confirm.is_some() {
                         tr::confirm()
+                    } else if edit.ocr.is_some() {
+                        tr::index_only()
                     } else {
                         tr::text_only()
                     }),

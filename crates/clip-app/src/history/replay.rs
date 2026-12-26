@@ -1,6 +1,6 @@
 //! Only pending, relevant commands delay a read. The UI never waits on the
 //! writer and a failed prerequisite cannot fall through to an adjacent clip.
-use super::{Edit, Job, Paste, WorkerReader, recv_idle};
+use super::{Job, Paste, WorkerReader, recv_idle};
 use crate::CapturePermit;
 use crate::{Message, i18n as t};
 use async_channel::{Receiver, Sender};
@@ -36,12 +36,12 @@ pub struct Writes {
 impl Writes {
     pub fn submit(&mut self, jobs: &Sender<Job>, job: Job, ui: &Sender<Message>) -> bool {
         self.pending.retain(|d| !d.done.is_closed());
-        let affected = match &job {
-            Job::Edit(Edit::Remove(id) | Edit::SaveText(id, _, false, _)) => Some(*id),
-            Job::Prune(..) | Job::Edit(Edit::Delete(_)) => None,
-            _ => {
-                return accepted(jobs.try_send(job).is_ok(), ui);
-            }
+        let Some(affected) = (match &job {
+            Job::Edit(edit) => edit.replay_change(),
+            Job::Prune(..) => Some(None),
+            _ => None,
+        }) else {
+            return accepted(jobs.try_send(job).is_ok(), ui);
         };
         self.sequence += 1;
         let (tx, done) = async_channel::bounded(1);
@@ -284,8 +284,8 @@ mod tests {
         let mut writes = Writes::default();
         let (ui, rx) = async_channel::unbounded();
         let (jobs, work) = async_channel::bounded(1);
-        assert!(writes.submit(&jobs, Job::Edit(Edit::Remove(ids[0])), &ui));
-        assert!(!writes.submit(&jobs, Job::Edit(Edit::Remove(ids[1])), &ui));
+        assert!(writes.submit(&jobs, Job::Edit(crate::history::Edit::Remove(ids[0])), &ui));
+        assert!(!writes.submit(&jobs, Job::Edit(crate::history::Edit::Remove(ids[1])), &ui));
         assert!(matches!(rx.try_recv(), Ok(Message::Error(_))));
         assert_eq!(
             request(&writes, 1, reader.key(ids[1])?)

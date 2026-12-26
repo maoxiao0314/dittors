@@ -42,6 +42,7 @@ impl QuickPasteWindow {
         kind: FormatKind,
         original: Option<bool>,
         has_ocr: bool,
+        ocr_ready: bool,
         cx: &Cx,
     ) -> Stateful<Div> {
         let caps = crate::capabilities();
@@ -89,9 +90,11 @@ impl QuickPasteWindow {
                     .when(caps.desktop_pin_overlay, |d| {
                         d.child(button(t::popup::overlay(), Command::PinImage))
                     })
-                    .when(caps.offline_ocr, |d| {
-                        d.child(button(t::recognize(), Command::Ocr))
-                    })
+                    .child(
+                        Self::preview_button(id, t::editor::edit_ocr(), cx, Self::edit_ocr)
+                            .child(t::editor::edit_ocr()),
+                    )
+                    .when(ocr_ready, |d| d.child(button(t::recognize(), Command::Ocr)))
                     .when_some(original, |d, full| {
                         d.child(button(if full { t::fit() } else { "1:1" }, Command::Zoom))
                     })

@@ -46,6 +46,7 @@ pub enum Request {
         id: i64,
         ticket: Weak<()>,
     },
+    FilePaths(ReplayKey, Sender<String>),
     Pin(ReplayKey),
     Export(i64, PathBuf),
 }
@@ -172,15 +173,28 @@ impl Media {
                                 Err(_) => Message::Error(t::editor::export_failed().into()),
                             }
                         }
+                        Request::FilePaths(key, reply) => {
+                            if !reply.is_closed()
+                                && let Ok(paths) =
+                                    previews.get().and_then(|db| db.selected_paths(key))
+                            {
+                                let _ = reply.try_send(paths);
+                            }
+                            continue;
+                        }
                         Request::Pin(key) => {
                             let picture = {
                                 let _decode = decoder.lock().unwrap_or_else(|e| e.into_inner());
-                                previews.get().and_then(|db| db.selected_picture(key))
+                                previews.get().and_then(|db| {
+                                    db.ocr_frame_for(key.id, Some(key), |_| Ok(None))
+                                })
                             };
                             match picture {
-                                Ok(image) => {
-                                    Message::Pinned(key, preview::render_image(image.pixels))
-                                }
+                                Ok((source, image)) => Message::Pinned(
+                                    key,
+                                    preview::render_image(image.pixels),
+                                    !source.cached().is_empty(),
+                                ),
                                 Err(e) => Message::Error(e.to_string()),
                             }
                         }
@@ -210,6 +224,7 @@ impl Media {
                     });
                     return;
                 }
+                Request::FilePaths(..) => return,
                 Request::Pin(_) | Request::Export(..) => Message::Error(error.to_string()),
             };
             let _ = self.ui.try_send(message);
@@ -249,14 +264,19 @@ impl Media {
         self.ocr.invalidate();
     }
 
-    pub fn recognize_selected(&self, key: ReplayKey, how: Recognition, policy: SensitivePolicy) {
-        if let Err(e) = self.ocr.enqueue(key.id, Some(key), how, policy) {
+    pub fn recognize_selected(
+        &self,
+        key: ReplayKey,
+        how: Recognition,
+        config: &clip_platform::Config,
+    ) {
+        if let Err(e) = self.ocr.enqueue(key.id, Some(key), how, config) {
             let _ = self.ui.try_send(Message::Error(e.into()));
         }
     }
 
-    pub fn recognize(&self, id: i64, how: Recognition, policy: SensitivePolicy) {
-        if let Err(e) = self.ocr.enqueue(id, None, how, policy)
+    pub fn recognize(&self, id: i64, how: Recognition, config: &clip_platform::Config) {
+        if let Err(e) = self.ocr.enqueue(id, None, how, config)
             && how != Recognition::Automatic
         {
             let _ = self.ui.try_send(Message::Error(e.into()));
@@ -334,7 +354,15 @@ impl MediaLog {
             return;
         }
         self.last = Some((reason, Instant::now()));
-        let line = format!("{} WARN {source} {reason}\n", jiff::Timestamp::now());
+        self.write(&format!("{source} {reason}"));
+    }
+
+    pub(super) fn bursts(&self, count: u64) {
+        self.write(&format!("capture clipboard_sequence_bursts={count}"));
+    }
+
+    fn write(&self, message: &str) {
+        let line = format!("{} WARN {message}\n", jiff::Timestamp::now());
         if self
             .path
             .metadata()
@@ -469,12 +497,16 @@ mod tests {
         assert!(matches!(events.try_recv(), Ok(Message::Error(_))));
         media.request(Request::Export(21, PathBuf::from("unused.png")));
         assert!(matches!(events.try_recv(), Ok(Message::Error(_))));
-        media.recognize(21, Recognition::Automatic, SensitivePolicy::Skip);
+        media.recognize(
+            21,
+            Recognition::Automatic,
+            &clip_platform::Config::default(),
+        );
         assert!(events.is_empty());
         media.recognize_selected(
             ReplayKey::default().with_id(21),
             Recognition::Manual,
-            SensitivePolicy::Skip,
+            &clip_platform::Config::default(),
         );
         assert!(matches!(events.try_recv(), Ok(Message::Error(_))));
     }

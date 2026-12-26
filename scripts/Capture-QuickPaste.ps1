@@ -389,6 +389,15 @@ settings = "F8"
             Send-TestKey 0x25 0x14B
             Start-Sleep -Milliseconds 600
             Save-TestWindow $popup $app.Id "data$suffix-$Theme.png"
+            Send-TestKey 0x1B 1 # Return to history, enable preview and resize both columns.
+            Start-Sleep -Milliseconds 200
+            Send-TestKey 0x72 0x3D
+            Start-Sleep -Milliseconds 350
+            if (![DittoRsCapture]::Owns($popup, $app.Id) -or
+                ![DittoRsCapture]::SetWindowPos($popup, [IntPtr]::Zero, 0, 0,
+                    [int](520 * $scale), [int](360 * $scale), 0x16)) { throw 'Cannot resize the test preview.' }
+            Start-Sleep -Milliseconds 500
+            Save-TestWindow $popup $app.Id "preview$suffix-$Theme.png"
             return
         }
         # Keep the synthetic pointer off list rows while the hotkey selection settles.

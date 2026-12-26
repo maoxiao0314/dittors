@@ -22,6 +22,23 @@ pub enum Check {
     NotDue,
 }
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Status {
+    Checking,
+    Failed,
+    Current,
+}
+
+impl Status {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Checking => t::checking(),
+            Self::Failed => t::failed(),
+            Self::Current => t::current(),
+        }
+    }
+}
+
 pub(super) fn version(text: &str) -> Option<[u32; 3]> {
     let mut parts = text.split('.');
     let mut values = [0; 3];
@@ -157,7 +174,7 @@ impl Checks {
     ) {
         if manual {
             self.manual = true;
-            let _ = ui.try_send(Message::Notice(t::checking().into()));
+            let _ = ui.try_send(Message::UpdateStatus(Status::Checking));
         }
         if !self.checking && (manual || enabled) {
             self.checking = true;
@@ -180,10 +197,15 @@ impl Checks {
         self.checking = false;
         let manual = std::mem::take(&mut self.manual);
         if manual || (enabled && matches!(result, Check::New(_))) {
-            let _ = ui.try_send(Message::Notice(feedback(&result)));
-            if let Check::New(version) = result {
-                let _ = ui.try_send(Message::Available(version));
-            }
+            let _ = ui.try_send(match result {
+                Check::New(version) => {
+                    let _ = ui.try_send(Message::Notice(format!("{} {version}", t::available())));
+                    Message::Available(version)
+                }
+                Check::Current => Message::UpdateStatus(Status::Current),
+                Check::Failed => Message::UpdateStatus(Status::Failed),
+                Check::NotDue => return,
+            });
         }
     }
 }
@@ -237,20 +259,23 @@ pub fn diagnostics(dir: &Path, dpi: u32) -> String {
         Err(_) => "unavailable",
     };
     format!(
-        "DittoRs {CURRENT}\nOS: {} ({})\nDPI: {dpi}\nBackend: {} ({protocol})\nStorage: {storage}",
+        "DittoRs {CURRENT}\nOS: {} ({})\nDPI: {dpi}\nBackend: {}\nStorage: {storage}",
         std::env::consts::OS,
         std::env::consts::ARCH,
-        backend()
+        backend_label(backend(), protocol)
     )
 }
 
-fn feedback(result: &Check) -> String {
-    match result {
-        Check::New(version) => format!("{} {version}", t::available()),
-        Check::Current => t::current().into(),
-        Check::Failed => t::failed().into(),
-        Check::NotDue => String::new(),
+fn backend_label(name: &str, protocol: &str) -> String {
+    if name == protocol || protocol.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} ({protocol})")
     }
+}
+
+pub fn portable(exe: &Path) -> bool {
+    exe.with_file_name("portable.flag").is_file()
 }
 
 #[cfg(test)]
@@ -303,12 +328,52 @@ mod tests {
         checks.checking = true;
         checks.request(true, false, dir.path(), &ui, None);
         assert!(checks.manual_pending());
-        assert!(matches!(rx.try_recv(), Ok(Message::Notice(_))));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Message::UpdateStatus(Status::Checking))
+        ));
         checks.complete(Check::New("9.1.2".into()), false, dir.path(), &ui, None);
         assert!(matches!(rx.try_recv(), Ok(Message::Notice(_))));
         assert!(matches!(rx.try_recv(), Ok(Message::Available(v)) if v == "9.1.2"));
         assert!(!checks.manual_pending() && !checks.checking && rx.is_empty());
         assert!(!dir.path().join(".last-update-check").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn failed_manual_check_is_retryable_and_never_a_success_notice() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (ui, rx) = async_channel::unbounded();
+        let mut checks = Checks {
+            checking: true,
+            manual: true,
+        };
+        checks.complete(Check::Failed, false, dir.path(), &ui, None);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Message::UpdateStatus(Status::Failed))
+        ));
+        assert!(!checks.checking && !checks.manual_pending() && rx.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn diagnostics_only_add_a_distinct_protocol() {
+        assert_eq!(backend_label("Win32", "Win32"), "Win32");
+        assert_eq!(backend_label("AppKit", "AppKit"), "AppKit");
+        assert_eq!(
+            backend_label("Wayland", "ext-data-control"),
+            "Wayland (ext-data-control)"
+        );
+    }
+
+    #[test]
+    fn portable_guidance_uses_the_marker_next_to_the_binary() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let exe = dir.path().join("dittors");
+        assert!(!portable(&exe));
+        fs::write(dir.path().join("portable.flag"), [])?;
+        assert!(portable(&exe));
         Ok(())
     }
 

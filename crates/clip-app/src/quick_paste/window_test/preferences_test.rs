@@ -92,6 +92,18 @@ pub(super) fn exercise(
                         assert_eq!(v.input.read(cx).placeholder_text(), placeholder);
                         assert_eq!(crate::i18n::label(&ClipLabel::Image(640, 480)), fallback);
                         assert_eq!(crate::i18n::label(&ClipLabel::Text("图片".into())), "图片");
+                        let files = ClipLabel::Files {
+                            first: "test note.txt".into(),
+                            count: 2,
+                        };
+                        assert_eq!(
+                            crate::i18n::label(&files),
+                            if language == Language::ZhCn {
+                                "test note.txt 等 2 个文件"
+                            } else {
+                                "test note.txt (+1 file)"
+                            }
+                        );
                         assert_eq!((v.group, v.selected, v.version), before);
                         assert!(v.settings.focus.is_some());
                         assert!(!v.should_hide_on_blur(false));

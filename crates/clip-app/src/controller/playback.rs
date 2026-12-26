@@ -38,11 +38,7 @@ impl Controller {
     }
 
     pub(super) fn edit(&mut self, edit: Edit, cx: &mut AsyncApp) {
-        let affected = match &edit {
-            Edit::Remove(id) | Edit::SaveText(id, _, false, _) => Some(Some(*id)),
-            Edit::Delete(_) => Some(None),
-            _ => None,
-        };
+        let affected = edit.replay_change();
         if self.submit(Job::Edit(edit))
             && let Some(id) = affected
         {

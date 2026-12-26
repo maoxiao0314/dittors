@@ -22,6 +22,26 @@ pub struct Paths {
     pub show: Option<bool>,
 }
 
+fn usage() -> String {
+    let mut text = t::usage().to_owned();
+    if cfg!(unix) {
+        text.push_str(" [--show | --toggle]");
+    }
+    text
+}
+
+fn print_and_exit(text: &str, code: i32) -> ! {
+    use std::io::{self, Write as _};
+    #[cfg(windows)]
+    Host::attach_parent_console(code != 0);
+    if code == 0 {
+        let _ = writeln!(io::stdout().lock(), "{text}");
+    } else {
+        let _ = writeln!(io::stderr().lock(), "{text}\n{}", usage());
+    }
+    process::exit(code)
+}
+
 impl Paths {
     pub fn open() -> Result<Self> {
         let mut args = env::args_os().skip(1).peekable();
@@ -31,19 +51,28 @@ impl Paths {
         let mut show = None;
         while let Some(arg) = args.peek() {
             match arg.to_str() {
+                Some("-h" | "--help") => print_and_exit(&usage(), 0),
+                Some("-V" | "--version") => {
+                    print_and_exit(concat!("DittoRs ", env!("CARGO_PKG_VERSION")), 0)
+                }
                 Some("--daemon") if !daemon => daemon = true,
                 Some("--data-dir") if directory.is_none() => {
                     args.next();
-                    directory = Some(PathBuf::from(
-                        args.next().ok_or(Error::Invalid(t::missing_dir()))?,
-                    ));
+                    let Some(path) = args
+                        .next()
+                        .filter(|s| !s.is_empty() && !s.as_encoded_bytes().starts_with(b"--"))
+                    else {
+                        print_and_exit(t::missing_dir(), 2)
+                    };
+                    directory = Some(PathBuf::from(path));
                     continue;
                 }
                 #[cfg(unix)]
                 Some(mode @ ("--show" | "--toggle")) if show.is_none() => {
                     show = Some(mode == "--toggle")
                 }
-                _ => break,
+                Some("--after-restore") => break,
+                _ => print_and_exit(t::invalid_args(), 2),
             }
             args.next();
         }
@@ -55,15 +84,11 @@ impl Paths {
             Some(root) => root.clone(),
             None => profile::default_root()?,
         };
-        if let Some(action) = args.next() {
-            let invalid = Error::Invalid(t::invalid_restore());
-            if action != "--after-restore" {
-                return Err(invalid.into());
-            }
+        if args.next().is_some() {
             let pid = args.next().and_then(|s| s.to_str()?.parse().ok());
             let name = args.next().and_then(|s| s.into_string().ok());
             let (Some(pid), Some(name), None) = (pid, name, args.next()) else {
-                return Err(invalid.into());
+                print_and_exit(t::invalid_restore(), 2);
             };
             Host::wait_for_exit(pid)?;
             profile::activate(&root, &name)?;

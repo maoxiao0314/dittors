@@ -137,7 +137,7 @@ pub fn build(
         } else {
             None
         },
-        body: Arc::new(Body::new(text, theme)),
+        body: Arc::new(Body::for_kind(text, theme, details.kind.is_text())),
         metadata: Metadata::new(details),
     })
 }
@@ -194,9 +194,8 @@ fn syntax_color(mut color: Hsla, dark: bool) -> Hsla {
 fn wrapped_lines(
     text: &str,
     start: usize,
-    code: bool,
+    columns: usize,
 ) -> impl Iterator<Item = (Range<usize>, usize)> {
-    let columns = if code { 512 } else { 38 };
     let mut next = Some(start);
     std::iter::from_fn(move || {
         let start = next.take()?;
@@ -214,19 +213,71 @@ fn wrapped_lines(
     })
 }
 
-struct Body {
-    text: String,
-    language: Option<&'static str>,
+// Build sparse offsets off the UI thread. Both widths share the source and syntax spans.
+struct Lines {
+    columns: usize,
+    max_width: usize,
     blocks: Box<[usize]>,
     line_count: usize,
     widest: usize,
+}
+
+impl Lines {
+    fn new(text: &str, columns: usize) -> Self {
+        let mut blocks = Vec::new();
+        let mut line_count = 0usize;
+        let mut widest = 0;
+        let mut max_width = 0;
+        for (row, width) in wrapped_lines(text, 0, columns) {
+            if line_count.is_multiple_of(BLOCK_ROWS) {
+                blocks.push(row.start);
+            }
+            if width > max_width {
+                max_width = width;
+                widest = line_count;
+            }
+            line_count += 1;
+        }
+        Self {
+            columns,
+            max_width,
+            blocks: blocks.into_boxed_slice(),
+            line_count,
+            widest,
+        }
+    }
+
+    fn rows(&self, text: &str, range: Range<usize>) -> impl Iterator<Item = Range<usize>> {
+        // Seek once per viewport, then walk at most one partial block before it.
+        let start = self
+            .blocks
+            .get(range.start / BLOCK_ROWS)
+            .copied()
+            .unwrap_or(text.len());
+        wrapped_lines(text, start, self.columns)
+            .skip(range.start % BLOCK_ROWS)
+            .take(range.len().min(self.line_count.saturating_sub(range.start)))
+            .map(|(row, _)| row)
+    }
+}
+
+struct Body {
+    text: String,
+    language: Option<&'static str>,
+    wide: Lines,
+    narrow: Option<Lines>,
     styles: Vec<(Range<usize>, HighlightStyle)>,
 }
 
 impl Body {
-    fn new(mut text: String, theme: &SyntaxPalette) -> Self {
+    #[cfg(test)]
+    fn new(text: String, theme: &SyntaxPalette) -> Self {
+        Self::for_kind(text, theme, true)
+    }
+
+    fn for_kind(mut text: String, theme: &SyntaxPalette, highlight: bool) -> Self {
         // Bound highlighting work for large captures. All source bytes remain available to the list.
-        let language = if text.len() <= SYNTAX_BYTES {
+        let language = if highlight && text.len() <= SYNTAX_BYTES {
             language(&mut text)
         } else {
             None
@@ -241,41 +292,23 @@ impl Body {
             .take(32_768)
             .map(|(range, kind)| (range, palette[kind as usize]))
             .collect();
-        let mut blocks = Vec::new();
-        let mut line_count = 0usize;
-        let mut widest = 0;
-        let mut max_width = 0;
-        for (row, width) in wrapped_lines(&text, 0, language.is_some()) {
-            if line_count.is_multiple_of(BLOCK_ROWS) {
-                blocks.push(row.start);
-            }
-            if width > max_width {
-                max_width = width;
-                widest = line_count;
-            }
-            line_count += 1;
-        }
+        let wide = Lines::new(&text, if language.is_some() { 34 } else { 38 });
+        let narrow = (wide.max_width > 19).then(|| Lines::new(&text, 19));
         Self {
             text,
             language,
-            blocks: blocks.into_boxed_slice(),
-            line_count,
-            widest,
+            wide,
+            narrow,
             styles,
         }
     }
 
-    fn rows(&self, range: Range<usize>) -> impl Iterator<Item = Range<usize>> {
-        // Seek once per viewport, then walk at most one partial block before it.
-        let start = self
-            .blocks
-            .get(range.start / BLOCK_ROWS)
-            .copied()
-            .unwrap_or(self.text.len());
-        wrapped_lines(&self.text, start, self.language.is_some())
-            .skip(range.start % BLOCK_ROWS)
-            .take(range.len().min(self.line_count.saturating_sub(range.start)))
-            .map(|(row, _)| row)
+    fn layout(&self, narrow: bool) -> &Lines {
+        if narrow {
+            self.narrow.as_ref().unwrap_or(&self.wide)
+        } else {
+            &self.wide
+        }
     }
 
     fn line(&self, row: Range<usize>) -> StyledText {
@@ -295,13 +328,15 @@ impl Body {
         StyledText::new(line.to_owned()).with_highlights(spans)
     }
 
-    fn render(self: &Arc<Self>, id: i64, paths: bool) -> impl IntoElement + use<> {
+    fn render(self: &Arc<Self>, id: i64, paths: bool, narrow: bool) -> impl IntoElement + use<> {
         let body = Arc::clone(self);
+        let lines = self.layout(narrow);
         uniform_list(
             ("preview-lines", id as u64),
-            self.line_count,
+            lines.line_count,
             move |range, _, _| {
-                body.rows(range)
+                body.layout(narrow)
+                    .rows(&body.text, range)
                     .map(|row| {
                         div()
                             .h(px(20.))
@@ -313,9 +348,11 @@ impl Body {
             },
         )
         .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
-        .with_width_from_item(Some(self.widest))
+        .with_width_from_item(Some(lines.widest))
         .w_full()
-        .h(px((self.line_count.min(12) * 20) as f32))
+        .h(px(
+            (lines.line_count.min(if narrow { 5 } else { 10 }) * 20) as f32
+        ))
         .flex_none()
         .text_size(px(13.))
         .when(self.language.is_some() || paths, |d| d.font(design::mono()))
@@ -327,6 +364,10 @@ fn zoom_step(scale: f32, delta: f32) -> f32 {
 }
 
 impl Preview {
+    pub fn ocr_text(&self) -> &str {
+        &self.body.text
+    }
+
     pub fn has_ocr(&self) -> bool {
         self.kind == FormatKind::Image && !self.body.text.is_empty()
     }
@@ -361,9 +402,15 @@ impl Preview {
         self.zoom = zoom_step(self.zoom, delta);
     }
 
-    pub fn render(&self, window: &mut Window, cx: &Context<QuickPasteWindow>) -> AnyElement {
+    pub fn render(
+        &self,
+        window: &mut Window,
+        cx: &Context<QuickPasteWindow>,
+        ocr_language: Option<&str>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let id = self.id;
+        let narrow = window.viewport_size().width < px(812.);
         let height = (f32::from(window.viewport_size().height) * 0.4).clamp(128., 240.);
         let card = || {
             div()
@@ -390,7 +437,16 @@ impl Preview {
                     self.kind,
                     self.image.as_ref().map(|_| self.original),
                     self.has_ocr(),
+                    ocr_language.is_some(),
                     cx,
+                ))
+            })
+            .when(cfg!(windows) && self.kind == FormatKind::Image, |d| {
+                d.child(div().flex_none().text_color(theme.muted_foreground).child(
+                    ocr_language.map_or_else(
+                        || t::settings::ocr_unavailable().to_owned(),
+                        |tag| format!("{} · {tag}", t::settings::ocr_language()),
+                    ),
                 ))
             })
             .when_some(self.color, |d, value| {
@@ -463,8 +519,8 @@ impl Preview {
                 })
                 .child(
                     card()
-                        .p(px(16.))
-                        .child(self.body.render(id, self.kind == FormatKind::Files)),
+                        .p(px(if narrow { 8. } else { 16. }))
+                        .child(self.body.render(id, self.kind == FormatKind::Files, narrow)),
                 )
             })
             .child(
@@ -481,7 +537,14 @@ impl Preview {
                             .justify_between()
                             .gap(px(design::GRID))
                             .child(div().text_color(theme.muted_foreground).child(key))
-                            .child(div().font(design::mono()).child(value))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .max_w_full()
+                                    .when(narrow, |v| v.w_full())
+                                    .font(design::mono())
+                                    .child(value),
+                            )
                     })),
             )
             .child(
@@ -522,7 +585,7 @@ impl Preview {
             )
             .child(div().flex_none().h(px(4.)))
             .id(("preview", id as u64))
-            .overflow_y_scrollbar()
+            .preview_scrollbar()
             .into_any_element()
     }
 }
@@ -635,15 +698,20 @@ mod tests {
             );
         }
         assert!(json.body.text.contains("\n  \"名称\": \"示例\""));
-        for row in json.body.rows(0..json.body.line_count) {
+        for row in json
+            .body
+            .wide
+            .rows(&json.body.text, 0..json.body.wide.line_count)
+        {
             let _line = json.body.line(row);
         }
         let long = build(&reader, ids[1], false, &theme, None, &rules)?;
         assert_eq!(long.body.text, text);
-        assert!(long.body.line_count > 1000);
+        assert!(long.body.wide.line_count > 1000);
         assert!(
             long.body
-                .rows(0..long.body.line_count)
+                .wide
+                .rows(&long.body.text, 0..long.body.wide.line_count)
                 .all(|r| text.is_char_boundary(r.start) && text.is_char_boundary(r.end))
         );
         let swatch = build(&reader, ids[2], false, &theme, None, &rules)?;
@@ -651,6 +719,31 @@ mod tests {
         assert!(matches!(swatch.caption().as_str(), "Color" | "颜色"));
         assert_eq!(swatch.body.text, "hsl(120, 100%, 50%)");
         Ok(())
+    }
+
+    #[test]
+    fn narrow_preview_wraps_code_and_all_file_paths_without_changing_ocr_json() {
+        let theme = SyntaxPalette::default_light();
+        let code = Body::new(
+            "fn main() { println!(\"金额 🦀 1234567890\"); }".into(),
+            &theme,
+        );
+        let paths = Body::for_kind(
+            "C:\\a long directory\\test note.txt\n/tmp/README.md".into(),
+            &theme,
+            false,
+        );
+        for body in [&code, &paths] {
+            let layout = body.layout(true);
+            assert!(layout.max_width <= 19);
+            let visible = layout
+                .rows(&body.text, 0..layout.line_count)
+                .map(|row| &body.text[row])
+                .collect::<String>();
+            assert_eq!(visible, body.text);
+        }
+        let json = r#"{"receipt":10}"#;
+        assert_eq!(Body::for_kind(json.into(), &theme, false).text, json);
     }
 
     #[test]
@@ -662,10 +755,15 @@ mod tests {
             "字".repeat(19)
         );
         let body = Body::new(text, &SyntaxPalette::default_dark());
-        assert_eq!(body.line_count, 132);
-        assert_eq!(body.widest, 130);
-        assert_eq!(body.blocks.len(), 2);
-        let rows = |range| body.rows(range).map(|r| &body.text[r]).collect::<Vec<_>>();
+        assert_eq!(body.wide.line_count, 132);
+        assert_eq!(body.wide.widest, 130);
+        assert_eq!(body.wide.blocks.len(), 2);
+        let rows = |range| {
+            body.wide
+                .rows(&body.text, range)
+                .map(|r| &body.text[r])
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
             rows(127..132),
             [
@@ -686,11 +784,13 @@ mod tests {
     #[test]
     fn newline_dense_preview_stores_one_offset_per_block() {
         let body = Body::new("\n".repeat(1 << 20), &SyntaxPalette::default_dark());
-        assert_eq!(body.line_count, (1 << 20) + 1);
-        assert_eq!(body.blocks.len(), (1 << 13) + 1);
-        assert_eq!(body.widest, 0);
+        assert_eq!(body.wide.line_count, (1 << 20) + 1);
+        assert_eq!(body.wide.blocks.len(), (1 << 13) + 1);
+        assert_eq!(body.wide.widest, 0);
         assert_eq!(
-            body.rows((1 << 20)..body.line_count).next(),
+            body.wide
+                .rows(&body.text, (1 << 20)..body.wide.line_count)
+                .next(),
             Some(body.text.len()..body.text.len())
         );
     }

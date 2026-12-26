@@ -7,6 +7,31 @@ use crate::{
 };
 use gpui_kit::base::{h_flex, v_flex};
 
+struct FileTooltip(SharedString);
+
+impl Render for FileTooltip {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .max_w((window.viewport_size().width - px(32.)).min(px(560.)))
+            .max_h((window.viewport_size().height * 0.6).min(px(320.)))
+            .p(px(8.))
+            .rounded(px(design::CORNER))
+            .shadow_sm()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .text_color(theme.foreground)
+            .text_size(px(12.))
+            .line_height(px(18.))
+            .font(design::mono())
+            .id("file-paths")
+            .overflow_scroll()
+            .whitespace_nowrap()
+            .child(self.0.clone())
+    }
+}
+
 pub(crate) fn clip_icon_for_mark(kind: FormatKind, mark: TextMark, t: &AppTheme) -> (Icon, Hsla) {
     match kind {
         FormatKind::Text => match mark {
@@ -157,7 +182,12 @@ impl QuickPasteWindow {
         let replay = row.replay;
         let page = self.page(index);
         let slot = index % PAGE;
-        let summary: SharedString = t::label(&row.preview).into();
+        let (summary, count): (SharedString, _) = match &row.preview {
+            clip_core::model::ClipLabel::Files { first, count } => {
+                (first.clone().into(), t::file_count(*count))
+            }
+            _ => (t::label(&row.preview).into(), None),
+        };
         let RowMeta {
             mark,
             color: swatch,
@@ -192,6 +222,28 @@ impl QuickPasteWindow {
         };
         let line = div()
             .id(("clip", id as u64))
+            .when(row.kind == FormatKind::Files, |line| {
+                let ui = self.ui.clone();
+                line.hoverable_tooltip(move |_, cx| {
+                    let (reply, rx) = async_channel::bounded(1);
+                    let _ = ui.try_send(Message::Inspect(crate::media::Request::FilePaths(
+                        replay, reply,
+                    )));
+                    cx.new(|cx: &mut Context<FileTooltip>| {
+                        cx.spawn(async move |tooltip, cx| {
+                            if let Ok(paths) = rx.recv().await {
+                                let _ = tooltip.update(cx, |tip, cx| {
+                                    tip.0 = paths.into();
+                                    cx.notify();
+                                });
+                            }
+                        })
+                        .detach();
+                        FileTooltip(t::popup::type_files().into())
+                    })
+                    .into()
+                })
+            })
             .flex()
             .h_full()
             .w_full()
@@ -329,15 +381,24 @@ impl QuickPasteWindow {
                     .justify_center()
                     .gap(px(1.))
                     .child(
-                        div()
+                        h_flex()
                             .w_full()
-                            .truncate()
+                            .gap(px(4.))
+                            .overflow_hidden()
                             .text_size(px(14.))
                             .line_height(px(20.))
                             .when(row.kind == FormatKind::Files, |d| {
                                 d.font(design::mono()).text_size(px(13.))
                             })
-                            .child(text),
+                            .child(div().min_w_0().truncate().child(text))
+                            .when_some(count, |d, suffix| {
+                                d.child(
+                                    div()
+                                        .flex_none()
+                                        .text_color(theme.muted_foreground)
+                                        .child(suffix),
+                                )
+                            }),
                     )
                     .child(
                         h_flex()

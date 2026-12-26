@@ -210,7 +210,7 @@ impl QuickPasteWindow {
             |preview| preview.caption(),
         );
         let body = match &self.preview {
-            Some(preview) => preview.render(window, cx),
+            Some(preview) => preview.render(window, cx, self.active_ocr_language()),
             None if self.preview_failed => h_flex()
                 .gap(px(8.))
                 .p(px(16.))

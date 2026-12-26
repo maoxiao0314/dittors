@@ -86,6 +86,8 @@ clip_core::messages! {
     privacy_help => "Rules check new text, edits and OCR results. They may miss secrets. Existing history, imports and screenshots stay unencrypted.", "规则检查新复制的文本、编辑内容和 OCR 结果，仍可能漏检。已有历史、导入内容和截图不会自动加密。";
     ocr => "Text recognition", "图片识别";
     ocr_auto => "Recognize text in new images automatically", "自动识别新图片中的文字";
+    ocr_language => "OCR language", "OCR 识别语言";
+    ocr_unavailable => "No matching OCR language installed", "未安装匹配的 OCR 语言包";
     ocr_help => "Uses on-device text recognition. You can still run OCR on an individual image when this is off.", "在本机离线识别。关闭后仍可手动识别单张图片。";
     migration => "Migrate history", "迁移历史";
     ditto_file => "Ditto.db…", "Ditto.db…";
@@ -95,7 +97,7 @@ clip_core::messages! {
     copyq_file => "CopyQ file…", "CopyQ 文件…";
     copyq_folder => "CopyQ folder…", "CopyQ 文件夹…";
     import => "Import read-only", "只读导入";
-    import_help => "Close the source app first. Read-only import adds clips to ordinary, unencrypted history.", "请先关闭来源应用。只读导入会将条目加入未加密的普通历史。";
+    import_help => "Close the source app. Imports enter unencrypted history. Ditto keeps all items. Other imports and JSONL export use your privacy rules.", "请先关闭来源应用。导入内容存入未加密的普通历史。Ditto 保留所有条目，其他导入和 JSONL 导出应用当前隐私规则。";
     backups => "Backup and restore", "备份与恢复";
     backup_help => "Includes settings, history, original data and the encrypted vault. Store backups securely because regular history is unencrypted.", "包含配置、历史、原始载荷和加密保险库。普通历史未加密，请妥善保管。";
     exporting => "Exporting and verifying…", "正在导出并校验…";
@@ -119,6 +121,8 @@ clip_core::messages! {
     malformed_config => "Correct the syntax in config.toml before saving.", "请先修正 config.toml 的语法再保存";
     stale => "Settings changed on disk. Reopen this form before saving.", "外部配置已更新，请重新打开此表单再保存。";
     external_edit => "Settings changed on disk. Try again.", "配置已被外部修改，请重试";
+    usage => "Usage: dittors [--data-dir PATH] [--daemon] [--help | --version]", "用法：dittors [--data-dir 路径] [--daemon] [--help | --version]";
+    invalid_args => "Unknown or repeated option.", "未知或重复的选项。";
     missing_dir => "Missing data directory.", "缺少数据目录";
     invalid_restore => "Invalid restore arguments.", "无效的恢复参数";
     invalid_dir => "Invalid restore directory.", "恢复目录无效";

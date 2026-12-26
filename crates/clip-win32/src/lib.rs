@@ -48,6 +48,24 @@ use worker::Work;
 pub struct Windows;
 
 impl Windows {
+    pub fn attach_parent_console(error: bool) {
+        use windows::Win32::System::Console::{
+            ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
+        };
+        // SAFETY: No ownership transfer. Preserve redirected handles supplied by the launcher.
+        unsafe {
+            if GetStdHandle(if error {
+                STD_ERROR_HANDLE
+            } else {
+                STD_OUTPUT_HANDLE
+            })
+            .is_err()
+            {
+                let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+            }
+        }
+    }
+
     pub fn system_curl() -> Option<std::process::Command> {
         use std::os::windows::process::CommandExt as _;
         let root = std::path::PathBuf::from(std::env::var_os("SystemRoot")?);

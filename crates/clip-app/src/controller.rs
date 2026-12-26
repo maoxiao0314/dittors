@@ -295,7 +295,12 @@ impl Controller {
     async fn dispatch(&mut self, message: Message, cx: &mut AsyncApp) -> Result<bool> {
         use Message::*;
         let view = &self.view;
-        let notice = matches!(message, Notice(_));
+        use crate::{overlay::Toast, updates::Status};
+        let kind = match &message {
+            Notice(_) | UpdateStatus(Status::Current) => Toast::Success,
+            UpdateStatus(Status::Checking) => Toast::Pending,
+            _ => Toast::Warning,
+        };
         let retain = !self.importing && (self.config.max_items != 0 || self.config.max_days != 0);
         if let System(
             event @ (Event::Hotkey(_)
@@ -427,6 +432,7 @@ impl Controller {
             }
             Available(version) => {
                 view.update(cx, |v, cx| {
+                    v.update_status = None;
                     v.update_available = Some(version);
                     cx.notify();
                 });
@@ -507,8 +513,10 @@ impl Controller {
             Inspected(ticket, result) => view.update(cx, |v, cx| v.inspected(ticket, result, cx)),
             ToggleZoom => view.update(cx, |v, cx| v.toggle_zoom(cx)),
             Pin(id) => self.media.request(media::Request::Pin(id)),
-            Pinned(id, image) => {
-                if let Err(e) = overlay::pin(id, image, self.ui.clone(), cx).await {
+            Pinned(id, image, cached) => {
+                if let Err(e) =
+                    overlay::pin(id, image, cached, view.clone(), self.ui.clone(), cx).await
+                {
                     self.error(e);
                 }
             }
@@ -523,19 +531,17 @@ impl Controller {
                 } else {
                     media::Recognition::Copy
                 };
-                self.report(self.daemon.recognize(
-                    &self.media,
-                    id,
-                    how,
-                    self.config.sensitive_policy,
-                ));
+                self.report(self.daemon.recognize(&self.media, id, how, &self.config));
             }
             Recognized(result) => {
                 self.submit(Job::Index(result));
             }
             CopyOcrResult(copy) => self.copy(copy.into_clipboard()),
             Indexed(id, empty, how) => {
-                view.update(cx, |v, cx| v.indexed(id, cx));
+                view.update(cx, |v, cx| {
+                    v.indexed(id, cx);
+                    cx.emit(overlay::OcrChanged { id, cached: !empty });
+                });
                 if how != media::Recognition::Automatic
                     && (empty || how == media::Recognition::Manual)
                 {
@@ -698,11 +704,8 @@ impl Controller {
                     self.cancel(Some(id), cx);
                     self.view.update(cx, |v, cx| v.invalidate_clip(id, cx));
                     if capabilities().offline_ocr && image && self.config.ocr_enabled {
-                        self.media.recognize(
-                            id,
-                            media::Recognition::Automatic,
-                            self.config.sensitive_policy,
-                        );
+                        self.media
+                            .recognize(id, media::Recognition::Automatic, &self.config);
                     }
                 }
                 if self.target.is_none() {
@@ -736,23 +739,28 @@ impl Controller {
                     .detach();
                 }
             }
+            UpdateStatus(status) => {
+                view.update(cx, |v, cx| {
+                    v.update_status = Some(status);
+                    cx.notify();
+                });
+                self.feedback(status.text().to_owned(), kind, cx).await;
+            }
             Notice(text) | Error(text) | Private(secrets::Update::Error(text)) => {
-                if self.popup.is_visible() && self.popup.is_foreground() {
-                    view.update(cx, |v, cx| {
-                        if notice {
-                            v.status(text, cx)
-                        } else {
-                            v.warn(text, cx)
-                        }
-                    });
-                } else if (cfg!(target_os = "linux") && !capabilities().auto_paste)
-                    || self.hud.show(text.clone(), !notice, cx).await.is_err()
-                {
-                    self.daemon.notify(&text);
-                }
+                self.feedback(text, kind, cx).await;
             }
         }
         Ok(true)
+    }
+
+    async fn feedback(&mut self, text: String, kind: crate::overlay::Toast, cx: &mut AsyncApp) {
+        if self.popup.is_visible() && self.popup.is_foreground() {
+            self.view.update(cx, |v, cx| v.feedback(text, kind, cx));
+        } else if (cfg!(target_os = "linux") && !capabilities().auto_paste)
+            || self.hud.show(text.clone(), kind, cx).await.is_err()
+        {
+            self.daemon.notify(&text);
+        }
     }
 
     // Owner replies with STOP. If its queue is full keep the worker alive

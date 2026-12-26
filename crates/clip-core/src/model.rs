@@ -22,6 +22,7 @@ pub enum ClipLabel {
     Text(String),
     Kind(FormatKind),
     Image(u32, u32),
+    Files { first: String, count: usize },
 }
 
 impl FormatKind {

@@ -81,12 +81,30 @@ pub enum Edit {
     Alias(i64, Option<String>),
     Bind(i64, Option<String>),
     ReadText(i64, Sender<clip_store::Result<String>>),
+    CorrectOcr(
+        ReplayKey,
+        String,
+        zeroize::Zeroizing<String>,
+        Sender<clip_store::Result<i64>>,
+    ),
     SaveText(
         i64,
         zeroize::Zeroizing<String>,
         bool,
         Sender<clip_store::Result<i64>>,
     ),
+}
+
+impl Edit {
+    /// Only changes to replayable payloads invalidate queued work. An OCR
+    /// correction is guarded by its image revision and previous text in Store.
+    pub fn replay_change(&self) -> Option<Option<i64>> {
+        match self {
+            Self::Remove(id) | Self::SaveText(id, _, false, _) => Some(Some(*id)),
+            Self::Delete(_) => Some(None),
+            _ => None,
+        }
+    }
 }
 
 pub enum Job {
@@ -259,6 +277,16 @@ impl Writer {
             ReadText(id, reply) => {
                 let _ = reply.try_send(db.editable_text(id));
                 return Ok(None);
+            }
+            CorrectOcr(key, original, text, reply) => {
+                let result = db.correct_ocr(key, &original, &text);
+                let changed = result.is_ok();
+                let _ = reply.try_send(result);
+                return Ok(changed.then_some(Message::Indexed(
+                    key.id,
+                    text.is_empty(),
+                    crate::media::Recognition::Automatic,
+                )));
             }
             SaveText(id, text, as_new, reply) => {
                 let result = db.edit_text(id, &text, as_new);

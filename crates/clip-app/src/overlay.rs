@@ -71,9 +71,18 @@ impl Drop for PinOverlayWindow {
     }
 }
 
+pub(super) struct OcrChanged {
+    pub id: i64,
+    pub cached: bool,
+}
+
+impl EventEmitter<OcrChanged> for crate::QuickPasteWindow {}
+
 pub async fn pin(
     key: ReplayKey,
     image: Arc<RenderImage>,
+    cached: bool,
+    owner: Entity<crate::QuickPasteWindow>,
     ui: Sender<Message>,
     cx: &mut AsyncApp,
 ) -> Result<()> {
@@ -97,6 +106,14 @@ pub async fn pin(
                     PinOverlayWindow {
                         key,
                         image,
+                        cached,
+                        owner: owner.downgrade(),
+                        _indexed: cx.subscribe(&owner, |pin, _, change: &OcrChanged, cx| {
+                            if pin.key.id == change.id {
+                                pin.cached = change.cached;
+                                cx.notify();
+                            }
+                        }),
                         ui,
                         focus,
                         alpha: 255,
@@ -113,6 +130,9 @@ pub async fn pin(
 struct PinOverlayWindow {
     key: ReplayKey,
     image: Arc<RenderImage>,
+    cached: bool,
+    owner: WeakEntity<crate::QuickPasteWindow>,
+    _indexed: Subscription,
     ui: Sender<Message>,
     focus: FocusHandle,
     alpha: u8,
@@ -161,7 +181,7 @@ impl PinOverlayWindow {
             ("c", true, false) => {
                 let _ = self.ui.try_send(Message::CopySelected(self.key));
             }
-            ("o", false, false) | ("c", true, true) if crate::capabilities().offline_ocr => {
+            ("o", false, false) | ("c", true, true) => {
                 let _ = self.ui.try_send(Message::CopyOcr(self.key));
             }
             _ => return,
@@ -216,21 +236,36 @@ impl PinOverlayWindow {
     }
 }
 
+fn pin_hint(size: Size<Pixels>, can_copy: bool) -> Option<&'static str> {
+    (size.width >= px(370.) && size.height >= px(120.)).then(|| {
+        if can_copy {
+            t::pin_hint()
+        } else {
+            t::pin_hint_no_ocr()
+        }
+    })
+}
+
 impl Render for PinOverlayWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.title != t::pin_title() {
             self.title = t::pin_title();
             window.set_window_title(self.title);
         }
-        div()
-            .id("pin")
-            .tooltip(Tooltip::lazy(|| {
-                if crate::capabilities().offline_ocr {
-                    t::pin_hint()
-                } else {
-                    t::pin_hint_no_ocr()
-                }
-            }))
+        let mut panel = div().id("pin");
+        let viewport = window.viewport_size();
+        if pin_hint(viewport, true).is_some() {
+            let owner = self.owner.clone();
+            let cached = self.cached;
+            panel = panel.tooltip(move |window, cx| {
+                let available = cached
+                    || owner
+                        .upgrade()
+                        .is_some_and(|v| v.read(cx).active_ocr_language().is_some());
+                Tooltip::text(pin_hint(viewport, available).unwrap_or_default())(window, cx)
+            });
+        }
+        panel
             .size_full()
             .bg(cx.theme().background)
             .track_focus(&self.focus)
@@ -276,7 +311,7 @@ impl Hud {
         }
     }
 
-    pub async fn show(&mut self, text: String, warning: bool, cx: &mut AsyncApp) -> Result<()> {
+    pub async fn show(&mut self, text: String, kind: Toast, cx: &mut AsyncApp) -> Result<()> {
         let units: u32 = text.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
         let width = (units.saturating_mul(8).saturating_add(56)).clamp(160, 392);
         let lines = units
@@ -289,7 +324,7 @@ impl Hud {
             && let Some(view) = weak.upgrade()
         {
             view.update(cx, |progress, cx| {
-                *progress = Progress(text, warning);
+                *progress = Progress(text, kind);
                 cx.notify();
             });
             *handle
@@ -298,7 +333,7 @@ impl Hud {
             let (handle, view) = cx
                 .update(|cx| {
                     gpui_kit::open_window(options, cx, move |_, cx| {
-                        cx.new(|_| Progress(text, warning))
+                        cx.new(|_| Progress(text, kind))
                     })
                 })
                 .await?;
@@ -307,7 +342,9 @@ impl Hud {
         };
         let dark = cx.update(|cx| cx.theme().is_dark());
         show(handle, cx, |popup| popup.show_hud(width, height, dark))?;
-        let delay = cx.background_executor().timer(duration(warning));
+        let delay = cx
+            .background_executor()
+            .timer(duration(kind == Toast::Warning));
         self.timeout = Some(cx.spawn(async move |cx| {
             delay.await;
             let _ = handle.update(cx, |_, window, _| window.remove_window());
@@ -320,14 +357,21 @@ pub fn duration(warning: bool) -> Duration {
     Duration::from_millis(if warning { 5500 } else { 1900 })
 }
 
-struct Progress(String, bool);
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Toast {
+    Success,
+    Warning,
+    Pending,
+}
 
-pub fn toast(text: &str, warning: bool, cx: &App) -> Div {
+struct Progress(String, Toast);
+
+pub fn toast(text: &str, kind: Toast, cx: &App) -> Div {
     let theme = cx.theme();
-    let (icon, color) = if warning {
-        (IconName::TriangleAlert, theme.warning)
-    } else {
-        (IconName::CircleCheck, theme.success)
+    let (icon, color) = match kind {
+        Toast::Warning => (IconName::TriangleAlert, theme.warning),
+        Toast::Success => (IconName::CircleCheck, theme.success),
+        Toast::Pending => (IconName::Ellipsis, theme.muted_foreground),
     };
     h_flex()
         .gap(px(8.))
@@ -353,7 +397,16 @@ impl Render for Progress {
 
 #[cfg(test)]
 mod tests {
-    use super::zoom;
+    use super::{pin_hint, px, size, t, zoom};
+
+    #[test]
+    fn pin_hint_requires_runtime_ocr_or_cached_text_and_room_to_display() {
+        let wide = size(px(640.), px(360.));
+        assert_eq!(pin_hint(wide, false), Some(t::pin_hint_no_ocr()));
+        assert_eq!(pin_hint(wide, true), Some(t::pin_hint()));
+        assert_eq!(pin_hint(size(px(180.), px(160.)), true), None);
+        assert_eq!(pin_hint(size(px(640.), px(80.)), false), None);
+    }
 
     #[test]
     fn five_wheel_round_trips_restore_original_or_fitted_outer_size() {

@@ -146,6 +146,33 @@ fn paste_formats(item: &ClipItem, mode: PasteMode, default_plain: bool) -> &[Cli
     &item.formats
 }
 
+struct SequenceWatch {
+    generation: Option<u32>,
+    last: u32,
+    bursts: u64,
+}
+
+impl SequenceWatch {
+    fn observe(&mut self, generation: Option<u32>, notified: u32, current: u32) -> Option<u64> {
+        let previous = std::mem::replace(&mut self.last, current);
+        let changed = self.generation != generation;
+        self.generation = generation;
+        // One copy can publish many formats. Count only large forward gaps,
+        // never claim the sequence delta equals the number of missed clips.
+        let jumped =
+            |from| from != 0 && (32..=i32::MAX as u32).contains(&current.wrapping_sub(from));
+        if current == 0
+            || current == previous
+            || generation.is_none()
+            || !(jumped(notified) || (!changed && jumped(previous)))
+        {
+            return None;
+        }
+        self.bursts = self.bursts.saturating_add(1);
+        Some(self.bursts)
+    }
+}
+
 pub(crate) fn run(
     owner: isize,
     config: Config,
@@ -155,15 +182,33 @@ pub(crate) fn run(
     gate: CaptureGate,
     sink: Option<CaptureSink>,
 ) {
-    Worker {
+    let mut watch = SequenceWatch {
+        generation: gate.generation(),
+        last: clipboard::sequence(),
+        bursts: 0,
+    };
+    let worker = Worker {
         announce_paste: sink.is_none(),
         owner,
         events,
         stopping,
         gate,
-    }
-    .run(config, rx, sink, |policy, engine, clock, sequence| {
-        clipboard::capture(HWND(owner as _), policy, engine, clock, sequence)
+    };
+    worker.run(config, rx, sink, |policy, engine, clock, sequence| {
+        let (current, capture) =
+            clipboard::capture(HWND(owner as _), policy, engine, clock, sequence)?;
+        // Successful writes update reads.last without scheduling another read.
+        if let Some(last) = engine.reads.last
+            && last.wrapping_sub(watch.last) <= i32::MAX as u32
+        {
+            watch.last = last;
+        }
+        if matches!(capture, Capture::Own) {
+            watch.last = current;
+        } else if let Some(count) = watch.observe(engine.gate.generation(), sequence, current) {
+            let _ = worker.events.send(Event::ClipboardBursts(count));
+        }
+        Ok((current, capture))
     });
 }
 

@@ -24,6 +24,8 @@ The built-in text rules recognize private keys and certificates, known API key p
 | `ephemeral` | Keep matching text in memory until expiry, 60 seconds by default. |
 | `vault` | Save matching text in the separate encrypted vault. Create the vault with a master password first. It can accept new entries while locked. |
 
+Windows skips the entire capture when the Unicode text exceeds the configured limit. A burst warning counts large jumps in the clipboard sequence number, which can include format changes. It cannot reconstruct overwritten copies or say how many were lost. Use [file import](docs/MIGRATION.md) for bulk transfers.
+
 ### Custom rules and exceptions
 
 Keywords are literal, case-sensitive substrings. Regular expressions use Rust regex syntax. Protection and exception lists each accept up to 32 entries of at most 256 bytes each. Invalid, excessively complex or empty-matching expressions are rejected.
@@ -39,6 +41,8 @@ Detection can miss secrets or flag ordinary text. The rules also check text edit
 Changing rules invalidates cached thumbnails and pending preview work. In background mode the profile owner remembers the IDs of images flagged by OCR across popup restarts. This protection lasts until the owner exits. It does not re-scan old history.
 
 ## Vault sessions and hidden windows
+
+The Windows vault disconnects the input method context while a passphrase field has focus and restores it on blur. Passphrase fields reject composition updates on all platforms. On X11, an external input method can see keystrokes before the application receives them. Switch to a trusted direct keyboard layout before entering a passphrase.
 
 The default popup stays in memory when hidden. With `--daemon` or a positive `idle_unload_ui_secs`, a background process owns the profile and can continue monitoring after the UI worker exits. The two processes exchange requests over local pipes. Hiding the popup does not pause capture. Choose **Pause Monitoring** from the tray or menu bar where available.
 

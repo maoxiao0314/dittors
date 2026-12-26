@@ -450,6 +450,13 @@ async fn exercise(
             }
             assert!(view.read_with(cx, |v, _| v.burst.is_none()));
             press("ctrl-g", cx)?;
+            press("ctrl-f7", cx)?;
+            assert!(view.read_with(cx, |v, _| matches!(
+                v.panel,
+                Some(super::panel::Panel::Form(super::panel::Field::New(_), _))
+            )));
+            press("escape", cx)?;
+            press("ctrl-g", cx)?;
             press("down", cx)?;
             press("enter", cx)?;
             if !view.read_with(cx, |v, _| v.group == Some(group)) {

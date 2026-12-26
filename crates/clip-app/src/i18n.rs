@@ -11,6 +11,8 @@ pub(crate) mod about {
         license => "License", "许可证";
         updates => "Updates", "版本更新";
         check => "Check for updates", "检查更新";
+        portable => "Portable update: quit DittoRs, keep data/ and replace the program files from the new archive.", "便携升级：退出 DittoRs，保留 data/ 目录，用新版压缩包替换程序文件。";
+        retry_check => "Retry check", "重试检查";
         checking => "Checking for updates…", "正在检查更新…";
         automatic => "Check once a day", "每天自动检查一次";
         network => "Off by default. Checks contact GitHub for the latest release. No clipboard content, settings or device details are sent.", "默认关闭。检查时仅向 GitHub 查询最新版本，不发送剪贴板内容、设置或设备信息。";
@@ -36,6 +38,8 @@ pub(crate) mod about {
 
 pub(crate) mod editor {
     clip_core::messages! {
+        edit_ocr => "Edit OCR", "更正识别文字";
+        index_only => "Save updates the searchable text without changing the image.", "保存只更新可搜索的文字，不会修改原图。";
         edit_text => "Edit text", "编辑文本";
         select_text => "Select one text clip.", "请选择一条文本记录";
         text_only => "Saving replaces all formats with plain text. Save as new to keep the original.", "保存会将原条目替换为纯文本。如需保留原有格式，请另存为新条目。";
@@ -95,13 +99,29 @@ pub fn kind(kind: FormatKind) -> &'static str {
 pub fn label(label: &ClipLabel) -> String {
     match label {
         ClipLabel::Text(text) => text.clone(),
+        ClipLabel::Files { first, count } => match file_count(*count) {
+            Some(suffix) => format!("{first} {suffix}"),
+            None => first.clone(),
+        },
         ClipLabel::Kind(k) => kind(*k).into(),
         ClipLabel::Image(w, h) => format!("{} · {w} × {h}", popup::type_image()),
     }
 }
 
+pub fn file_count(count: usize) -> Option<String> {
+    match count {
+        0 | 1 => None,
+        2 => Some(pair_of_files().to_owned()),
+        _ => Some(more_files(count)),
+    }
+}
+
 clip_core::messages! {
+    pair_of_files => "(+1 file)", "等 2 个文件";
+    more_files(total: usize) => "({total} files)", "等 {total} 个文件";
     busy => "History queue is full. Command declined.", "历史任务队列已满，未接纳本次操作";
+    capture_limit => "Clipboard item skipped. It exceeds the capture limit.", "剪贴板内容超出捕获上限，已跳过";
+    capture_burst => "Rapid clipboard changes may overwrite items. Use file import for batches.", "剪贴板连续写入过快，部分内容可能被覆盖。批量数据建议从文件导入";
     capture_gap => "Capture backlog. Some clipboard changes were skipped.", "捕获积压，部分剪贴板变化已跳过";
     secret_gap => "Private queue full. Sensitive capture skipped.", "私密队列已满，已跳过敏感内容";
     dependency_failed => "Earlier history change failed. Paste cancelled.", "先前的历史操作失败，粘贴已取消";

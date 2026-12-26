@@ -29,7 +29,8 @@ impl Controller {
             || old.sensitive_policy != next.sensitive_policy
             || old.plain_text != next.plain_text
             || old.separator != next.separator
-            || old.ocr_enabled != next.ocr_enabled;
+            || old.ocr_enabled != next.ocr_enabled
+            || old.ocr_language != next.ocr_language;
         if policy_changed {
             self.invalidate(None, cx);
         }

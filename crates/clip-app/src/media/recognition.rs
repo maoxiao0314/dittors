@@ -49,6 +49,7 @@ struct Job {
     selected: Option<ReplayKey>,
     how: Recognition,
     policy: SensitivePolicy,
+    language: String,
     permit: Permit,
 }
 
@@ -96,14 +97,17 @@ impl Queue {
         id: i64,
         selected: Option<ReplayKey>,
         how: Recognition,
-        policy: SensitivePolicy,
+        config: &clip_platform::Config,
     ) -> std::result::Result<(), &'static str> {
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         pending.retain(|j| j.permit.active());
         if how == Recognition::Automatic
-            && pending
-                .iter()
-                .any(|j| j.id == id && j.policy == policy && j.how == Recognition::Automatic)
+            && pending.iter().any(|j| {
+                j.id == id
+                    && j.policy == config.sensitive_policy
+                    && j.language == config.ocr_language
+                    && j.how == Recognition::Automatic
+            })
         {
             return Ok(());
         }
@@ -141,7 +145,8 @@ impl Queue {
             id,
             selected,
             how,
-            policy,
+            policy: config.sensitive_policy,
+            language: config.ocr_language.clone(),
             permit,
         };
         if how == Recognition::Automatic {
@@ -223,11 +228,17 @@ impl Queue {
     }
 }
 
-fn engine_for_frame(engine: &mut Option<Engine>) -> Result<&mut Engine> {
-    Ok(match engine {
-        Some(e) => e,
-        None => engine.insert(Engine::new()?),
-    })
+fn engine_for_frame<'a>(
+    engine: &'a mut Option<(String, Engine)>,
+    language: &str,
+) -> Result<&'a mut Engine> {
+    engine.take_if(|(tag, _)| tag != language);
+    match engine {
+        Some((_, current)) => Ok(current),
+        None => Ok(&mut engine
+            .insert((language.to_owned(), Engine::for_language(language)?))
+            .1),
+    }
 }
 
 enum CopyProbe {
@@ -243,13 +254,17 @@ impl From<clip_store::StoreError> for CopyProbe {
 
 fn recognize(
     db: &Reader,
-    engine: &mut Option<Engine>,
+    engine: &mut Option<(String, Engine)>,
     job: &Job,
     decoder: &Mutex<()>,
 ) -> Result<(OcrSource, Zeroizing<String>, bool)> {
     // Initialize the OCR engine before locking the shared image decoder so
     // preview/thumbnail decodes are never stalled behind WinRT/Vision startup.
-    if job.how == Recognition::Copy && engine.is_none() {
+    if job.how != Recognition::Manual
+        && engine
+            .as_ref()
+            .is_none_or(|(language, _)| *language != job.language)
+    {
         let probe = {
             let _decode = decoder.lock().unwrap_or_else(|e| e.into_inner());
             db.ocr_frame_for(job.id, job.selected, |cached| {
@@ -270,21 +285,21 @@ fn recognize(
             Err(CopyProbe::Store(error)) => return Err(error.into()),
         }
     }
-    let max_edge = engine_for_frame(engine)?.max_dimension();
+    let max_edge = engine_for_frame(engine, &job.language)?.max_dimension();
     let (source, picture) = {
         let _decode = decoder.lock().unwrap_or_else(|e| e.into_inner());
         db.ocr_frame_for(job.id, job.selected, |cached| -> Result<_> {
-            if job.how == Recognition::Copy && cached {
+            if job.how != Recognition::Manual && cached {
                 return Ok(Some(1));
             }
             Ok(Some(max_edge))
         })?
     };
-    if job.how == Recognition::Copy && !source.cached().is_empty() {
+    if job.how != Recognition::Manual && !source.cached().is_empty() {
         let text = Zeroizing::new(source.cached().to_owned());
         return Ok((source, text, true));
     }
-    let text = Zeroizing::new(engine_for_frame(engine)?.recognize(picture.pixels)?);
+    let text = Zeroizing::new(engine_for_frame(engine, &job.language)?.recognize(picture.pixels)?);
     Ok((source, text, false))
 }
 
@@ -361,18 +376,45 @@ impl OcrCopy {
 mod tests {
     use super::*;
     #[test]
+    fn ocr_jobs_snapshot_language_and_discard_work_on_config_change() {
+        let (queue, _rx) = Queue::channel();
+        let en = clip_platform::Config::parse("ocr_language='en-US'").unwrap();
+        let zh = clip_platform::Config::parse("ocr_language='zh-Hans-CN'").unwrap();
+        queue.enqueue(1, None, Recognition::Automatic, &en).unwrap();
+        let first = queue.pending.lock().unwrap().pop_front().unwrap();
+        assert_eq!(first.language, "en-US");
+        queue.invalidate();
+        queue.enqueue(1, None, Recognition::Manual, &zh).unwrap();
+        assert!(!first.permit.active());
+        assert_eq!(
+            queue.pending.lock().unwrap().front().unwrap().language,
+            "zh-Hans-CN"
+        );
+    }
+
+    #[test]
     fn automatic_ocr_is_bounded_coalesced_and_yields_to_manual_jobs() {
         let (queue, _rx) = Queue::channel();
         for id in 0..LIMIT as i64 {
             for _ in 0..2 {
                 queue
-                    .enqueue(id, None, Recognition::Automatic, SensitivePolicy::Skip)
+                    .enqueue(
+                        id,
+                        None,
+                        Recognition::Automatic,
+                        &clip_platform::Config::default(),
+                    )
                     .unwrap();
             }
         }
         assert!(
             queue
-                .enqueue(100, None, Recognition::Automatic, SensitivePolicy::Skip)
+                .enqueue(
+                    100,
+                    None,
+                    Recognition::Automatic,
+                    &clip_platform::Config::default()
+                )
                 .is_err()
         );
         queue
@@ -380,7 +422,7 @@ mod tests {
                 101,
                 Some(ReplayKey::default().with_id(101)),
                 Recognition::Manual,
-                SensitivePolicy::Skip,
+                &clip_platform::Config::default(),
             )
             .unwrap();
         let first = queue.pending.lock().unwrap().pop_front().unwrap();
@@ -399,7 +441,9 @@ mod tests {
             (3, Recognition::Automatic),
             (4, Recognition::Copy),
         ] {
-            queue.enqueue(id, None, how, SensitivePolicy::Skip).unwrap();
+            queue
+                .enqueue(id, None, how, &clip_platform::Config::default())
+                .unwrap();
         }
         let mut jobs = queue.pending.lock().unwrap();
         let manual = jobs.pop_front().unwrap();
@@ -425,7 +469,7 @@ mod tests {
                     id,
                     Some(ReplayKey::default().with_id(id)),
                     Recognition::Manual,
-                    SensitivePolicy::Skip,
+                    &clip_platform::Config::default(),
                 )
                 .unwrap();
         }
@@ -436,11 +480,97 @@ mod tests {
                     999,
                     Some(ReplayKey::default().with_id(999)),
                     Recognition::Copy,
-                    SensitivePolicy::Skip,
+                    &clip_platform::Config::default(),
                 )
                 .is_err()
         );
         assert_eq!(queue.epoch.copy.load(Ordering::Acquire), first_epoch);
+    }
+
+    #[test]
+    fn correcting_one_image_keeps_other_ocr_and_privacy_jobs_alive() -> Result<()> {
+        use super::super::thumbnails::tests::clip;
+        use crate::history::Edit;
+        let dir = tempfile::tempdir()?;
+        let mut db = Store::open(dir.path())?;
+        let ids = db.insert_batch(&[clip(1, 1, 1)?, clip(1, 1, 2)?, clip(1, 1, 3)?])?;
+        let reader = db.reader()?;
+        let (queue, _wake) = Queue::channel();
+        let (ui, _rx) = async_channel::unbounded();
+        for &id in &ids {
+            queue
+                .enqueue(
+                    id,
+                    None,
+                    Recognition::Automatic,
+                    &clip_platform::Config::default(),
+                )
+                .unwrap();
+        }
+        let next = |text: &str| -> Result<OcrResult> {
+            let job = queue.pending.lock().unwrap().pop_front().unwrap();
+            let (source, _) = reader.ocr_frame(job.id, None)?;
+            Ok(OcrResult {
+                job,
+                source,
+                text: Zeroizing::new(text.to_owned()),
+                cached: false,
+            })
+        };
+        let stale = next("late OCR")?;
+        let other = next("invoice")?;
+        for (text, success) in [("password=synthetic;", false), ("corrected", true)] {
+            let key = reader.key(ids[0])?;
+            let edit = Edit::CorrectOcr(
+                key,
+                String::new(),
+                Zeroizing::new(text.into()),
+                async_channel::bounded(1).0,
+            );
+            assert_eq!(edit.replay_change(), None);
+            assert_eq!(db.correct_ocr(key, "", text).is_ok(), success);
+            assert!(other.job.permit.active());
+            assert_eq!(queue.pending.lock().unwrap().len(), 1);
+        }
+        assert!(stale.commit(&mut db, &ui)?.is_none());
+        assert!(
+            matches!(other.commit(&mut db, &ui)?, Some(Message::Indexed(id, false, _)) if id == ids[1])
+        );
+        assert!(matches!(
+            next("password=synthetic;")?.commit(&mut db, &ui)?,
+            Some(Message::SecretCommand(_))
+        ));
+        drop(reader);
+        drop(db);
+        let saved = Store::open(dir.path())?.reader()?;
+        assert_eq!(saved.details(ids[0])?.ocr_text, "corrected");
+        assert_eq!(saved.details(ids[1])?.ocr_text, "invoice");
+        assert_eq!(saved.details(ids[2])?.ocr_text, "");
+        Ok(())
+    }
+
+    #[test]
+    fn automatic_ocr_queued_before_a_correction_preserves_the_manual_text() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut db = Store::open(dir.path())?;
+        let id = db.insert_batch(&[super::super::thumbnails::tests::clip(1, 1, 20)?])?[0];
+        let reader = db.reader()?;
+        let (queue, _wake) = Queue::channel();
+        queue
+            .enqueue(
+                id,
+                None,
+                Recognition::Automatic,
+                &clip_platform::Config::default(),
+            )
+            .unwrap();
+        db.correct_ocr(reader.key(id)?, "", "INVOICE 123")?;
+        let job = queue.pending.lock().unwrap().pop_front().unwrap();
+        let mut engine = None;
+        let (_, text, cached) = recognize(&reader, &mut engine, &job, &Mutex::new(()))?;
+        assert!(engine.is_none() && cached);
+        assert_eq!(text.as_str(), "INVOICE 123");
+        Ok(())
     }
 
     #[test]
@@ -459,7 +589,7 @@ mod tests {
                     id,
                     Some(reader.key(id)?),
                     Recognition::Copy,
-                    SensitivePolicy::Skip,
+                    &clip_platform::Config::default(),
                 )
                 .unwrap();
             let job = queue.pending.lock().unwrap().pop_front().unwrap();

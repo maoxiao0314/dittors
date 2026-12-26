@@ -105,7 +105,7 @@ pub fn hud_bounds(work: Rect, dpi: u32, width: u32, height: u32) -> Result<Place
     let (width, height) = (scaled(width, dpi), scaled(height, dpi));
     let margin = scaled(20, dpi);
     let origin = Point {
-        x: work.right.saturating_sub(width).saturating_sub(margin),
+        x: work.left.midpoint(work.right).saturating_sub(width / 2),
         y: work.bottom.saturating_sub(height).saturating_sub(margin),
     };
     clamp(origin, work, width, height)
@@ -304,7 +304,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hud_scales_offset_before_clamping_to_work_area() -> Result<()> {
+    fn hud_stays_centered_away_from_the_tray_at_high_dpi() -> Result<()> {
         let work = Rect {
             left: -1200,
             top: 30,
@@ -315,7 +315,7 @@ mod tests {
         assert_eq!(
             hud,
             Placement {
-                x: -330,
+                x: -750,
                 y: 810,
                 width: 300,
                 height: 60

@@ -1,5 +1,8 @@
 # Windows integration checks
 
+- During logon or desktop activation, a missing foreground window must still allow the history shortcut to open the popup. Keep the target detached and suppress automatic paste until a valid target is available.
+- A `clipboard_sequence_bursts` increment means a jump of at least 32 sequence numbers. It is a diagnostic signal only. For bulk data, use [file import](MIGRATION.md).
+
 Use a disposable profile and synthetic data as described in [Testing](TESTING.md). Keep these checks when changing the message pump, clipboard worker or popup.
 
 ## Windows 10 22H2 and Windows 11

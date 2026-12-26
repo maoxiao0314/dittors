@@ -81,6 +81,7 @@ type PasteGuard = clip_platform::PasteGuard<Host>;
 enum Message {
     AutomaticCheck,
     Checked(updates::Check),
+    UpdateStatus(updates::Status),
     Available(String),
     Diagnostics(u32),
     DiagnosticsReady(ClipboardCopy),
@@ -99,7 +100,7 @@ enum Message {
     Inspected(u64, Result<Box<preview::Preview>>),
     ToggleZoom,
     Pin(ReplayKey),
-    Pinned(ReplayKey, Arc<RenderImage>),
+    Pinned(ReplayKey, Arc<RenderImage>, bool),
     CopySelected(ReplayKey),
     CancelSelection,
     CancelDrag,
@@ -260,8 +261,16 @@ fn bridge(
         .name("clipboard-events".into())
         .spawn(move || {
             let mut skips = media::MediaLog::new(log);
-            let mut gaps = [None::<Instant>; 2];
+            let mut gaps = [None::<Instant>; 4];
             for event in events {
+                if let Event::ClipboardBursts(count) = event {
+                    if gaps[3].is_none_or(|at| at.elapsed() >= Duration::from_secs(30)) {
+                        gaps[3] = Some(Instant::now());
+                        skips.bursts(count);
+                        let _ = ui.try_send(Message::Notice(t::capture_burst().into()));
+                    }
+                    continue;
+                }
                 if let Event::Ignored(reason) = event {
                     skips.record("capture", reason);
                     if t::privacy_rules::category(reason).is_some() {
@@ -271,6 +280,7 @@ fn bridge(
                     let (slot, text) = match reason {
                         "capture_backpressure" => (0, t::capture_gap()),
                         "secret_backpressure" => (1, t::secret_gap()),
+                        "size_limit" => (2, t::capture_limit()),
                         _ => continue,
                     };
                     if gaps[slot].is_none_or(|at| at.elapsed() >= Duration::from_secs(30)) {
@@ -355,6 +365,7 @@ fn main() {
     set_language(Host::resolve_language(Locale::Auto));
     if let Err(err) = launch() {
         Host::show_error(&t::fatal(err));
+        std::process::exit(1);
     }
 }
 

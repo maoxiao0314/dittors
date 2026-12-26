@@ -349,11 +349,10 @@ impl Worker {
                     && unchanged()
                     && how != media::Recognition::Automatic
                 {
-                    backend.history.media.recognize_selected(
-                        key,
-                        how,
-                        backend.config.sensitive_policy,
-                    );
+                    backend
+                        .history
+                        .media
+                        .recognize_selected(key, how, &backend.config);
                     if !unchanged() {
                         backend.history.media.retire_ui();
                     }
@@ -597,6 +596,18 @@ impl Session {
                         .try_send(Message::Notice(crate::t::privacy_rules::skipped(category)));
                 }
             }
+            Message::UpdateStatus(status) => {
+                use crate::updates::Status;
+                if let Some(w) = &self.worker {
+                    w.send(frame(match status {
+                        Status::Checking => UPDATE_CHECKING,
+                        Status::Failed => UPDATE_FAILED,
+                        Status::Current => UPDATE_CURRENT,
+                    }))?;
+                } else {
+                    d.controls().notify(status.text());
+                }
+            }
             Message::Notice(text) => {
                 if let Some(w) = &self.worker {
                     w.warning(NOTICE, &text)?;
@@ -712,7 +723,7 @@ impl Session {
                     backend.history.media.recognize(
                         id,
                         media::Recognition::Automatic,
-                        backend.config.sensitive_policy,
+                        &backend.config,
                     );
                 }
                 let mut f = frame(REFRESH);
